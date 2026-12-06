@@ -15,13 +15,16 @@ Enterprise workflow platform built with Next.js 16 (App Router), TypeScript (str
 ## Engineering Conventions
 
 - **Directory Structure (`src/` with `@/*` alias):**
-  - `src/app/` — App Router routes, layouts, pages, route handlers, and global styles (`globals.css`)
-  - `src/components/ui/` — shadcn/ui primitives
-  - `src/components/` — Shared feature and layout components
+  - `src/app/` — App Router layouts, pages, and global styles (`globals.css`)
+  - `src/app/api/<name>/route.ts` — Route Handlers (backend APIs)
+  - `src/components/ui/` — shadcn/ui primitives; `src/components/` — shared feature/layout components
   - `src/hooks/` — Client-side custom React hooks
-  - `src/lib/` — Shared utilities (`utils.ts`), centralized config/env module (`env.ts`), and domain helpers
+  - `src/lib/` — Shared utilities (`utils.ts`), centralized config (`config.ts`), and domain helpers
 - **Server Components by Default:** Components render on the server and ship zero client JavaScript by default. Add `'use client'` only to the smallest leaf component that requires browser APIs, event listeners, or React state/effects.
-- **Centralized Environment Variables:** Read and validate `process.env` exclusively inside a single config module (`src/lib/env.ts`). Never access `process.env` directly anywhere else in application or component code.
+- **Centralized Config (`src/lib/config.ts`):** Read `process.env` with local fallback defaults exclusively in `src/lib/config.ts`. Never access `process.env` directly anywhere else.
+- **Route Handlers:** Export named HTTP method functions (e.g., `GET`) returning `Response.json(...)` in `src/app/api/<name>/route.ts`. Never place `route.ts` and `page.tsx` at the same route segment level.
+- **Link Buttons:** Use `<Button asChild><Link href="...">...</Link></Button>` for internal navigation buttons; never nest `<a>`/`<Link>` inside `<button>`.
+- **Next.js 16 `cacheComponents`:** Enabled in `next.config.ts`. Do not use `export const dynamic` in Route Handlers, and do not read request-time-only runtime variables (e.g., `VERCEL_REGION`) in prerendered pages.
 
 <!-- BEGIN:nextjs-agent-rules -->
 
