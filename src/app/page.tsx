@@ -47,10 +47,15 @@ export default function Home() {
             size="lg"
             className="w-full sm:w-auto"
           >
-            <a href="/api/health" target="_blank" rel="noopener noreferrer">
+            <Link
+              href="/api/health"
+              target="_blank"
+              rel="noopener noreferrer"
+              prefetch={false}
+            >
               <Activity />
               Health Check
-            </a>
+            </Link>
           </Button>
         </div>
       </main>
