@@ -1,7 +1,19 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { Activity, Settings } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+
+export const metadata: Metadata = {
+  title: "WorkBot",
+  description:
+    "An enterprise AI workflow platform that automates repetitive operations, connects internal tools, and keeps team processes reliable at scale.",
+  openGraph: {
+    siteName: "WorkBot",
+    type: "website",
+    url: "/",
+  },
+};
 
 export default function Home() {
   return (

@@ -1,5 +1,5 @@
 import { Suspense } from "react";
-import type { Metadata } from "next";
+import type { Metadata, ResolvingMetadata } from "next";
 import Link from "next/link";
 import { connection } from "next/server";
 import { ArrowLeft } from "lucide-react";
@@ -15,10 +15,23 @@ import {
 } from "@/components/ui/card";
 import { getConfig } from "@/lib/config";
 
-export const metadata: Metadata = {
-  title: "Settings | WorkBot",
-  description: "Deployment environment and commit metadata for WorkBot.",
-};
+export async function generateMetadata(
+  _props: PageProps<"/settings">,
+  parent: ResolvingMetadata,
+): Promise<Metadata> {
+  const parentOpenGraph = (await parent).openGraph;
+
+  return {
+    title: "Settings",
+    description: "Deployment environment and commit metadata for WorkBot.",
+    openGraph: {
+      siteName: parentOpenGraph?.siteName ?? "WorkBot",
+      type: "website",
+      url: "/settings",
+      images: parentOpenGraph?.images,
+    },
+  };
+}
 
 type BadgeVariant = "default" | "secondary" | "outline";
 
