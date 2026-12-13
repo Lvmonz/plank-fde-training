@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Activity, Settings } from "lucide-react";
 
+import { SiteHeader } from "@/components/site-header";
 import { Button } from "@/components/ui/button";
 
 export const metadata: Metadata = {
@@ -18,21 +19,7 @@ export const metadata: Metadata = {
 export default function Home() {
   return (
     <div className="flex flex-1 flex-col bg-background text-foreground">
-      <header className="border-b border-border">
-        <div className="mx-auto flex h-14 w-full max-w-4xl items-center justify-between gap-4 px-4 sm:px-6">
-          <Link
-            href="/"
-            className="text-base font-semibold tracking-tight text-foreground"
-          >
-            WorkBot
-          </Link>
-          <nav aria-label="Primary">
-            <Button asChild variant="ghost" size="sm">
-              <Link href="/settings">Settings</Link>
-            </Button>
-          </nav>
-        </div>
-      </header>
+      <SiteHeader />
 
       <main className="mx-auto flex w-full max-w-2xl flex-1 flex-col items-center justify-center gap-8 px-4 py-16 text-center sm:px-6 sm:py-24">
         <div className="space-y-4">
