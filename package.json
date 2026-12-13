@@ -7,9 +7,11 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "next typegen && tsc --noEmit",
     "test": "vitest run",
-    "check": "eslint --max-warnings 0 && prettier --check . && next typegen && tsc --noEmit && pnpm test && next build"
+    "check:logs": "grep -rn \"console\\.log\" src/ || true",
+    "check:env": "node .claude/skills/pre-deploy/check-env.mjs",
+    "check": "eslint --max-warnings 0 && prettier --check . && pnpm typecheck && pnpm test && next build"
   },
   "dependencies": {
     "class-variance-authority": "^0.7.1",
