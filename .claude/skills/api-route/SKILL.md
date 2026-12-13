@@ -25,6 +25,7 @@ Scaffold a new App Router API endpoint under `src/app/api/$0/`.
 3. **Create `src/app/api/$0/route.ts`:**
    - Export named async handler functions for each requested HTTP method (e.g., `export async function GET(request: Request)`).
    - Return JSON responses via `Response.json(...)`.
+   - Explicitly distinguish public vs. protected endpoints. For any non-public endpoint, enforce session/identity authentication (returning HTTP `401`) and role or resource-ownership authorization (returning HTTP `403`) before processing request inputs or accessing resources.
    - Validate all incoming request inputs with Zod `safeParse`. When validation fails (or JSON parsing fails), return HTTP `400` with `{ error: "Invalid request", issues: result.error.issues }` (or appropriate validation issues payload).
    - When the route involves resource lookup or conflict handling, return HTTP `404` when a resource is not found and HTTP `409` on resource conflicts.
    - Do not use `export const dynamic`; call `await connection()` from `next/server` when reading runtime/request-time state.
