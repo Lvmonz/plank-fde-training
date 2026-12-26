@@ -15,7 +15,7 @@ export function Footer() {
             Home
           </Link>
           <Link
-            href="/settings"
+            href="/admin/settings"
             className="transition-colors hover:text-foreground"
           >
             Settings

@@ -35,7 +35,7 @@ export default function Home() {
 
         <div className="flex w-full max-w-xs flex-col items-stretch justify-center gap-3 sm:max-w-none sm:flex-row sm:items-center">
           <Button asChild size="lg" className="w-full sm:w-auto">
-            <Link href="/settings">
+            <Link href="/admin/settings">
               <Settings />
               Settings
             </Link>
