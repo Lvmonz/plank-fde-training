@@ -1,18 +1,18 @@
 import fs from "node:fs";
 
 const ALLOWED_GIT_DIFF =
-  /^git diff(?:\s+(?:--stat|--name-only|--name-status))?\s+main\.\.\.HEAD(?:\s+--\s+[A-Za-z0-9._/@-]+(?:\s+[A-Za-z0-9._/@-]+)*)?$/;
+  /^git diff(?: +(?:--stat|--name-only|--name-status))? +main\.\.\.HEAD(?: +-- +[A-Za-z0-9._/@-]+(?: +[A-Za-z0-9._/@-]+)*)?$/;
 const ALLOWED_GH_PR_DIFF =
-  /^gh pr diff\s+[1-9]\d*(?:\s+(?:--name-only|--patch))?$/;
+  /^gh pr diff +[1-9]\d*(?: +(?:--name-only|--patch))?$/;
 
 function hasUnsafePathArg(command) {
-  const separatorIndex = command.indexOf(" -- ");
-  if (separatorIndex === -1) {
+  const separatorMatch = /\s+--\s+/.exec(command);
+  if (!separatorMatch) {
     return false;
   }
 
   const paths = command
-    .slice(separatorIndex + 4)
+    .slice(separatorMatch.index + separatorMatch[0].length)
     .trim()
     .split(/\s+/);
 
@@ -28,7 +28,7 @@ function isAllowedCommand(command) {
   }
 
   const trimmed = command.trim();
-  if (!trimmed || /[\r\n]/.test(trimmed)) {
+  if (!trimmed || /[^\S ]/.test(trimmed)) {
     return false;
   }
 
