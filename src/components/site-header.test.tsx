@@ -11,5 +11,6 @@ test("SiteHeader renders brand and primary navigation links", () => {
   expect(html).toContain("Requests");
   expect(html).toContain('href="/requests"');
   expect(html).toContain("Settings");
-  expect(html).toContain('href="/settings"');
+  expect(html).toContain('href="/admin/settings"');
+  expect(html).not.toContain('href="/settings"');
 });

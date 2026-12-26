@@ -1,11 +1,8 @@
 import { Suspense } from "react";
 import type { Metadata, ResolvingMetadata } from "next";
-import Link from "next/link";
 import { connection } from "next/server";
-import { ArrowLeft } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import {
   Card,
   CardContent,
@@ -16,7 +13,7 @@ import {
 import { getConfig } from "@/lib/config";
 
 export async function generateMetadata(
-  _props: PageProps<"/settings">,
+  _props: PageProps<"/admin/settings">,
   parent: ResolvingMetadata,
 ): Promise<Metadata> {
   const parentOpenGraph = (await parent).openGraph;
@@ -27,7 +24,7 @@ export async function generateMetadata(
     openGraph: {
       siteName: parentOpenGraph?.siteName ?? "WorkBot",
       type: "website",
-      url: "/settings",
+      url: "/admin/settings",
       images: parentOpenGraph?.images,
     },
   };
@@ -96,25 +93,16 @@ function DeploymentMetadataFallback() {
   );
 }
 
-export default function SettingsPage() {
+export default function AdminSettingsPage() {
   return (
-    <main className="mx-auto flex w-full max-w-2xl flex-1 flex-col gap-6 px-4 py-8 sm:px-6 sm:py-12">
-      <div className="flex flex-col gap-4">
-        <Button asChild variant="outline" size="sm" className="w-fit">
-          <Link href="/">
-            <ArrowLeft />
-            Back to Home
-          </Link>
-        </Button>
-
-        <div className="space-y-1">
-          <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
-            Settings
-          </h1>
-          <p className="text-sm text-muted-foreground">
-            Deployment environment and commit metadata.
-          </p>
-        </div>
+    <div className="flex w-full max-w-2xl flex-col gap-6">
+      <div className="space-y-1">
+        <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
+          Settings
+        </h1>
+        <p className="text-sm text-muted-foreground">
+          Deployment environment and commit metadata for WorkBot.
+        </p>
       </div>
 
       <Card>
@@ -130,6 +118,6 @@ export default function SettingsPage() {
           </Suspense>
         </CardContent>
       </Card>
-    </main>
+    </div>
   );
 }
