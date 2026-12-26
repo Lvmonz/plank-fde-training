@@ -1,5 +1,7 @@
 import fs from "node:fs";
 
+// process.loadEnvFile preserves existing process.env keys, so loading
+// .env.local before .env enforces Next.js precedence: shell > .env.local > .env.
 if (fs.existsSync(".env.local")) {
   process.loadEnvFile(".env.local");
 }

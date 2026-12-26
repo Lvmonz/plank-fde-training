@@ -1,0 +1,186 @@
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { ZodError } from "zod";
+
+import {
+  CreateRequestSchema,
+  PRIORITIES,
+  STATUSES,
+  TEAMS,
+  WorkRequestSchema,
+  createRequest,
+  listRequests,
+  type CreateRequestInput,
+  type WorkRequest,
+} from "@/lib/requests";
+
+const globalForRequests = globalThis as typeof globalThis & {
+  __workbotRequests?: WorkRequest[];
+};
+
+function readGlobalStore(): WorkRequest[] | undefined {
+  return globalForRequests.__workbotRequests;
+}
+
+const VALID_INPUT: CreateRequestInput = {
+  title: "Provision staging database",
+  details: "Need a read-replica staging database for upcoming load tests.",
+  team: "engineering",
+  priority: "high",
+};
+
+describe("work request schemas and store", () => {
+  beforeEach(() => {
+    globalForRequests.__workbotRequests = [];
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    globalForRequests.__workbotRequests = [];
+  });
+
+  test("exports expected readonly enum constants", () => {
+    expect(TEAMS).toEqual(["operations", "finance", "support", "engineering"]);
+    expect(PRIORITIES).toEqual(["low", "medium", "high"]);
+    expect(STATUSES).toEqual(["open", "in_progress", "done"]);
+  });
+
+  test("trims title and details and auto-populates id, status, and createdAt", () => {
+    const before = Date.now();
+    const created = createRequest({
+      title: "   Sync quarterly invoices   ",
+      details: "   Reconcile Q4 vendor invoices across regional accounts.   ",
+      team: "finance",
+      priority: "medium",
+    });
+    const after = Date.now();
+
+    expect(created.title).toBe("Sync quarterly invoices");
+    expect(created.details).toBe(
+      "Reconcile Q4 vendor invoices across regional accounts.",
+    );
+    expect(created.team).toBe("finance");
+    expect(created.priority).toBe("medium");
+    expect(created.status).toBe("open");
+    expect(created.id).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
+    );
+    expect(created.createdAt).toBeInstanceOf(Date);
+    expect(created.createdAt.getTime()).toBeGreaterThanOrEqual(before);
+    expect(created.createdAt.getTime()).toBeLessThanOrEqual(after);
+    expect(WorkRequestSchema.parse(created)).toEqual(created);
+  });
+
+  test("ignores extra system fields on input and enforces status = open", () => {
+    const created = createRequest({
+      ...VALID_INPUT,
+      id: "00000000-0000-4000-8000-000000000000",
+      status: "done",
+      createdAt: new Date("2020-01-01T00:00:00.000Z"),
+    } as CreateRequestInput);
+
+    expect(created.id).not.toBe("00000000-0000-4000-8000-000000000000");
+    expect(created.status).toBe("open");
+    expect(created.createdAt.getFullYear()).toBeGreaterThan(2020);
+  });
+
+  test("accepts boundary lengths after trimming", () => {
+    const minValid = CreateRequestSchema.parse({
+      title: `  ${"a".repeat(3)}  `,
+      details: `  ${"b".repeat(10)}  `,
+      team: "operations",
+      priority: "low",
+    });
+    expect(minValid.title).toHaveLength(3);
+    expect(minValid.details).toHaveLength(10);
+
+    const maxValid = CreateRequestSchema.parse({
+      title: `  ${"a".repeat(120)}  `,
+      details: `  ${"b".repeat(2000)}  `,
+      team: "support",
+      priority: "high",
+    });
+    expect(maxValid.title).toHaveLength(120);
+    expect(maxValid.details).toHaveLength(2000);
+  });
+
+  test("rejects whitespace-only, out-of-range, and invalid enum inputs", () => {
+    const invalidInputs: unknown[] = [
+      { ...VALID_INPUT, title: "     " },
+      { ...VALID_INPUT, title: "  ab  " },
+      { ...VALID_INPUT, title: "a".repeat(121) },
+      { ...VALID_INPUT, details: "          " },
+      { ...VALID_INPUT, details: "   too short   " },
+      { ...VALID_INPUT, details: "b".repeat(2001) },
+      { ...VALID_INPUT, team: "marketing" },
+      { ...VALID_INPUT, priority: "urgent" },
+      { title: "Missing fields" },
+    ];
+
+    for (const invalid of invalidInputs) {
+      expect(() => createRequest(invalid as CreateRequestInput)).toThrow(
+        ZodError,
+      );
+    }
+
+    expect(globalForRequests.__workbotRequests).toHaveLength(0);
+  });
+
+  test("lists requests newest-first even when created within the same millisecond", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-06-01T12:00:00.000Z"));
+
+    const first = createRequest({
+      ...VALID_INPUT,
+      title: "First request in ms",
+    });
+    const second = createRequest({
+      ...VALID_INPUT,
+      title: "Second request in ms",
+    });
+    const third = createRequest({
+      ...VALID_INPUT,
+      title: "Third request in ms",
+    });
+
+    expect(first.createdAt.getTime()).toBe(second.createdAt.getTime());
+    expect(second.createdAt.getTime()).toBe(third.createdAt.getTime());
+
+    const listed = await listRequests();
+    expect(listed.map((item) => item.id)).toEqual([
+      third.id,
+      second.id,
+      first.id,
+    ]);
+  });
+
+  test("sorts by createdAt descending across timestamps and returns defensive copies", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-06-01T12:00:00.000Z"));
+    const oldest = createRequest({ ...VALID_INPUT, title: "Oldest item" });
+
+    vi.setSystemTime(new Date("2026-06-01T12:00:05.000Z"));
+    const newest = createRequest({ ...VALID_INPUT, title: "Newest item" });
+
+    const listed = await listRequests();
+    expect(listed.map((item) => item.id)).toEqual([newest.id, oldest.id]);
+
+    listed[0].title = "Mutated outside";
+    listed.pop();
+
+    const listedAgain = await listRequests();
+    expect(listedAgain).toHaveLength(2);
+    expect(listedAgain[0].title).toBe("Newest item");
+  });
+
+  test("stores records on globalThis and initializes via ??=", async () => {
+    delete globalForRequests.__workbotRequests;
+
+    expect(await listRequests()).toEqual([]);
+    expect(Array.isArray(readGlobalStore())).toBe(true);
+
+    const created = createRequest(VALID_INPUT);
+    const store = readGlobalStore();
+    expect(store).toHaveLength(1);
+    expect(store?.[0].id).toBe(created.id);
+  });
+});
