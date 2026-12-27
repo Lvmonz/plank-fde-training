@@ -3,8 +3,10 @@
 import { refresh } from "next/cache";
 import { z } from "zod";
 
+import { track } from "@/lib/analytics";
 import {
   RequestStatusSchema,
+  getRequest,
   updateRequest,
   type RequestStatus,
 } from "@/lib/requests";
@@ -24,6 +26,12 @@ export async function setStatus(
     return;
   }
 
+  const existing = await getRequest(parsed.data.id);
+
+  if (!existing) {
+    return;
+  }
+
   const updated = await updateRequest(parsed.data.id, {
     status: parsed.data.status,
   });
@@ -31,6 +39,13 @@ export async function setStatus(
   if (!updated) {
     return;
   }
+
+  await track("request_status_changed", {
+    requestId: updated.id,
+    team: updated.team,
+    previousStatus: existing.status,
+    status: updated.status,
+  });
 
   refresh();
 }

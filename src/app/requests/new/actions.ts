@@ -3,6 +3,7 @@
 import { redirect } from "next/navigation";
 import { z } from "zod";
 
+import { track } from "@/lib/analytics";
 import {
   CreateRequestSchema,
   createRequest,
@@ -50,6 +51,11 @@ export async function submitRequestAction(
     };
   }
 
-  await createRequest(parsed.data);
+  const created = await createRequest(parsed.data);
+  await track("request_submitted", {
+    requestId: created.id,
+    team: created.team,
+    priority: created.priority,
+  });
   redirect("/requests");
 }

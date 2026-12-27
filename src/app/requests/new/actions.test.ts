@@ -1,13 +1,18 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
-const { redirectMock } = vi.hoisted(() => ({
+const { redirectMock, trackMock } = vi.hoisted(() => ({
   redirectMock: vi.fn((url: string): never => {
     throw new Error(`NEXT_REDIRECT:${url}`);
   }),
+  trackMock: vi.fn(async () => {}),
 }));
 
 vi.mock("next/navigation", () => ({
   redirect: redirectMock,
+}));
+
+vi.mock("@/lib/analytics", () => ({
+  track: trackMock,
 }));
 
 import { query } from "@/lib/db";
@@ -37,6 +42,7 @@ describe("submitRequestAction", () => {
   beforeEach(async () => {
     await query("DELETE FROM requests");
     redirectMock.mockClear();
+    trackMock.mockClear();
   });
 
   test("returns fieldErrors and does not persist or redirect on validation failure", async () => {
@@ -65,6 +71,7 @@ describe("submitRequestAction", () => {
     });
 
     expect(redirectMock).not.toHaveBeenCalled();
+    expect(trackMock).not.toHaveBeenCalled();
     expect(await listRequests()).toHaveLength(0);
   });
 
@@ -87,6 +94,7 @@ describe("submitRequestAction", () => {
     expect(result.fieldErrors.team).toBeUndefined();
     expect(result.fieldErrors.priority).toBeUndefined();
     expect(redirectMock).not.toHaveBeenCalled();
+    expect(trackMock).not.toHaveBeenCalled();
     expect(await listRequests()).toHaveLength(0);
   });
 
@@ -113,6 +121,13 @@ describe("submitRequestAction", () => {
       team: "engineering",
       priority: "high",
       status: "open",
+    });
+
+    expect(trackMock).toHaveBeenCalledTimes(1);
+    expect(trackMock).toHaveBeenCalledWith("request_submitted", {
+      requestId: stored[0]?.id,
+      team: "engineering",
+      priority: "high",
     });
   });
 });
