@@ -1,4 +1,13 @@
-import type { Priority, RequestStatus, Team } from "@/lib/requests";
+import {
+  PRIORITY_LABELS,
+  STATUS_LABELS,
+  TEAM_LABELS,
+  type Priority,
+  type RequestStatus,
+  type Team,
+} from "@/lib/request-model";
+
+export { PRIORITY_LABELS, STATUS_LABELS, TEAM_LABELS };
 
 export const PRIORITY_BADGE_CLASSES: Record<Priority, string> = {
   high: "border-destructive/60 bg-destructive/10 text-destructive dark:border-destructive/50 dark:bg-destructive/20",
@@ -31,14 +40,8 @@ const DETAIL_DATETIME_FORMATTER = new Intl.DateTimeFormat("en-US", {
   timeZone: "UTC",
 });
 
-export const STATUS_LABELS: Record<RequestStatus, string> = {
-  open: "Open",
-  in_progress: "In Progress",
-  done: "Done",
-};
-
 export function formatTeamLabel(team: Team): string {
-  return team.charAt(0).toUpperCase() + team.slice(1);
+  return TEAM_LABELS[team];
 }
 
 export function formatDetailedTimestamp(date: Date): string {

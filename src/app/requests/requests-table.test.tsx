@@ -1,25 +1,21 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
-import { createRequest, type WorkRequest } from "@/lib/requests";
+import { query } from "@/lib/db";
+import { createRequest, updateRequest, type WorkRequest } from "@/lib/requests";
 
 import RequestsPage from "./page";
 import { buildRequestsFilterHref } from "./request-filters";
 import { RequestsList } from "./requests-list";
 import { RequestsTable, formatCreatedAt } from "./requests-table";
 
-const globalForRequests = globalThis as typeof globalThis & {
-  __workbotRequests?: WorkRequest[];
-};
-
 describe("RequestsList and RequestsTable", () => {
-  beforeEach(() => {
-    globalForRequests.__workbotRequests = [];
+  beforeEach(async () => {
+    await query("DELETE FROM requests");
   });
 
   afterEach(() => {
     vi.useRealTimers();
-    globalForRequests.__workbotRequests = [];
   });
 
   test("renders friendly empty state card without an empty table header when there are no requests", async () => {
@@ -34,9 +30,9 @@ describe("RequestsList and RequestsTable", () => {
   });
 
   test("renders requests table newest-first with title, team, priority badge, status badge, and created time", async () => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-06-01T10:00:00.000Z"));
-    const first = createRequest({
+    const first = await createRequest({
       title: "Update onboarding webhook URL",
       details:
         "Switch the onboarding notification channel to the new Slack webhook.",
@@ -45,7 +41,7 @@ describe("RequestsList and RequestsTable", () => {
     });
 
     vi.setSystemTime(new Date("2026-06-01T12:00:00.000Z"));
-    const second = createRequest({
+    const second = await createRequest({
       title: "Provision Redis cache for billing worker",
       details:
         "Deploy a managed Redis cluster for idempotent billing job locking.",
@@ -157,35 +153,28 @@ describe("RequestsList and RequestsTable", () => {
   });
 
   test("filters RequestsList by combined team and status URL params and preserves the opposite dimension on filter links", async () => {
-    globalForRequests.__workbotRequests = [
-      {
-        id: "11111111-1111-4111-8111-111111111111",
-        title: "Engineering open deployment",
-        details: "Deploy canary build to staging cluster.",
-        team: "engineering",
-        priority: "high",
-        status: "open",
-        createdAt: new Date("2026-06-01T10:00:00.000Z"),
-      },
-      {
-        id: "22222222-2222-4222-8222-222222222222",
-        title: "Engineering active incident",
-        details: "Mitigate queue backlog in workflow runner.",
-        team: "engineering",
-        priority: "high",
-        status: "in_progress",
-        createdAt: new Date("2026-06-01T11:00:00.000Z"),
-      },
-      {
-        id: "33333333-3333-4333-8333-333333333333",
-        title: "Finance active audit",
-        details: "Review quarterly invoice reconciliation logs.",
-        team: "finance",
-        priority: "medium",
-        status: "in_progress",
-        createdAt: new Date("2026-06-01T12:00:00.000Z"),
-      },
-    ];
+    await createRequest({
+      title: "Engineering open deployment",
+      details: "Deploy canary build to staging cluster.",
+      team: "engineering",
+      priority: "high",
+    });
+
+    const activeIncident = await createRequest({
+      title: "Engineering active incident",
+      details: "Mitigate queue backlog in workflow runner.",
+      team: "engineering",
+      priority: "high",
+    });
+    await updateRequest(activeIncident.id, { status: "in_progress" });
+
+    const financeAudit = await createRequest({
+      title: "Finance active audit",
+      details: "Review quarterly invoice reconciliation logs.",
+      team: "finance",
+      priority: "medium",
+    });
+    await updateRequest(financeAudit.id, { status: "in_progress" });
 
     const element = await RequestsList({
       searchParams: Promise.resolve({
@@ -210,26 +199,20 @@ describe("RequestsList and RequestsTable", () => {
   });
 
   test("silently ignores invalid query params and keeps valid ones without crashing", async () => {
-    globalForRequests.__workbotRequests = [
-      {
-        id: "11111111-1111-4111-8111-111111111111",
-        title: "Engineering open deployment",
-        details: "Deploy canary build to staging cluster.",
-        team: "engineering",
-        priority: "high",
-        status: "open",
-        createdAt: new Date("2026-06-01T10:00:00.000Z"),
-      },
-      {
-        id: "22222222-2222-4222-8222-222222222222",
-        title: "Support completed ticket",
-        details: "Close resolved customer escalation workflow.",
-        team: "support",
-        priority: "low",
-        status: "done",
-        createdAt: new Date("2026-06-01T11:00:00.000Z"),
-      },
-    ];
+    await createRequest({
+      title: "Engineering open deployment",
+      details: "Deploy canary build to staging cluster.",
+      team: "engineering",
+      priority: "high",
+    });
+
+    const supportTicket = await createRequest({
+      title: "Support completed ticket",
+      details: "Close resolved customer escalation workflow.",
+      team: "support",
+      priority: "low",
+    });
+    await updateRequest(supportTicket.id, { status: "done" });
 
     const invalidBoth = await RequestsList({
       searchParams: Promise.resolve({
@@ -259,17 +242,12 @@ describe("RequestsList and RequestsTable", () => {
   });
 
   test("renders filtered empty state with Clear filters link when no requests match active filters", async () => {
-    globalForRequests.__workbotRequests = [
-      {
-        id: "11111111-1111-4111-8111-111111111111",
-        title: "Engineering open deployment",
-        details: "Deploy canary build to staging cluster.",
-        team: "engineering",
-        priority: "high",
-        status: "open",
-        createdAt: new Date("2026-06-01T10:00:00.000Z"),
-      },
-    ];
+    await createRequest({
+      title: "Engineering open deployment",
+      details: "Deploy canary build to staging cluster.",
+      team: "engineering",
+      priority: "high",
+    });
 
     const element = await RequestsList({
       searchParams: Promise.resolve({ team: "finance", status: "done" }),

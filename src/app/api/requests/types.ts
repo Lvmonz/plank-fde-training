@@ -1,8 +1,11 @@
 import { z } from "zod";
 
-import { CreateRequestSchema, STATUSES } from "@/lib/requests";
+import { CreateRequestSchema, STATUSES } from "@/lib/request-model";
 
-export { CreateRequestSchema, type CreateRequestInput } from "@/lib/requests";
+export {
+  CreateRequestSchema,
+  type CreateRequestInput,
+} from "@/lib/request-model";
 
 export const RequestItemResponseSchema = CreateRequestSchema.extend({
   id: z.uuid(),

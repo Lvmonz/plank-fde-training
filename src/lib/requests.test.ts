@@ -1,13 +1,17 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { ZodError } from "zod";
 
+import { query } from "@/lib/db";
 import {
   CreateRequestSchema,
   PRIORITIES,
+  PRIORITY_LABELS,
   RequestFiltersSchema,
   RequestStatusSchema,
   STATUSES,
+  STATUS_LABELS,
   TEAMS,
+  TEAM_LABELS,
   UpdateRequestSchema,
   WorkRequestSchema,
   createRequest,
@@ -19,14 +23,6 @@ import {
   type WorkRequest,
 } from "@/lib/requests";
 
-const globalForRequests = globalThis as typeof globalThis & {
-  __workbotRequests?: WorkRequest[];
-};
-
-function readGlobalStore(): WorkRequest[] | undefined {
-  return globalForRequests.__workbotRequests;
-}
-
 const VALID_INPUT: CreateRequestInput = {
   title: "Provision staging database",
   details: "Need a read-replica staging database for upcoming load tests.",
@@ -34,25 +30,40 @@ const VALID_INPUT: CreateRequestInput = {
   priority: "high",
 };
 
-describe("work request schemas and store", () => {
-  beforeEach(() => {
-    globalForRequests.__workbotRequests = [];
+describe("work request schemas and Postgres store", () => {
+  beforeEach(async () => {
+    await query("DELETE FROM requests");
   });
 
   afterEach(() => {
     vi.useRealTimers();
-    globalForRequests.__workbotRequests = [];
   });
 
-  test("exports expected readonly enum constants", () => {
+  test("exports expected readonly enum constants and display labels", () => {
     expect(TEAMS).toEqual(["operations", "finance", "support", "engineering"]);
     expect(PRIORITIES).toEqual(["low", "medium", "high"]);
     expect(STATUSES).toEqual(["open", "in_progress", "done"]);
+    expect(TEAM_LABELS).toEqual({
+      operations: "Operations",
+      finance: "Finance",
+      support: "Support",
+      engineering: "Engineering",
+    });
+    expect(PRIORITY_LABELS).toEqual({
+      low: "Low",
+      medium: "Medium",
+      high: "High",
+    });
+    expect(STATUS_LABELS).toEqual({
+      open: "Open",
+      in_progress: "In Progress",
+      done: "Done",
+    });
   });
 
-  test("trims title and details and auto-populates id, status, and createdAt", () => {
+  test("trims title and details and auto-populates id, status, and createdAt", async () => {
     const before = Date.now();
-    const created = createRequest({
+    const created = await createRequest({
       title: "   Sync quarterly invoices   ",
       details: "   Reconcile Q4 vendor invoices across regional accounts.   ",
       team: "finance",
@@ -76,8 +87,8 @@ describe("work request schemas and store", () => {
     expect(WorkRequestSchema.parse(created)).toEqual(created);
   });
 
-  test("ignores extra system fields on input and enforces status = open", () => {
-    const created = createRequest({
+  test("ignores extra system fields on input and enforces status = open", async () => {
+    const created = await createRequest({
       ...VALID_INPUT,
       id: "00000000-0000-4000-8000-000000000000",
       status: "done",
@@ -109,7 +120,7 @@ describe("work request schemas and store", () => {
     expect(maxValid.details).toHaveLength(2000);
   });
 
-  test("rejects whitespace-only, out-of-range, and invalid enum inputs", () => {
+  test("rejects whitespace-only, out-of-range, and invalid enum inputs", async () => {
     const invalidInputs: unknown[] = [
       { ...VALID_INPUT, title: "     " },
       { ...VALID_INPUT, title: "  ab  " },
@@ -123,27 +134,27 @@ describe("work request schemas and store", () => {
     ];
 
     for (const invalid of invalidInputs) {
-      expect(() => createRequest(invalid as CreateRequestInput)).toThrow(
-        ZodError,
-      );
+      await expect(
+        createRequest(invalid as CreateRequestInput),
+      ).rejects.toThrow(ZodError);
     }
 
-    expect(globalForRequests.__workbotRequests).toHaveLength(0);
+    expect(await listRequests()).toHaveLength(0);
   });
 
   test("lists requests newest-first even when created within the same millisecond", async () => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-06-01T12:00:00.000Z"));
 
-    const first = createRequest({
+    const first = await createRequest({
       ...VALID_INPUT,
       title: "First request in ms",
     });
-    const second = createRequest({
+    const second = await createRequest({
       ...VALID_INPUT,
       title: "Second request in ms",
     });
-    const third = createRequest({
+    const third = await createRequest({
       ...VALID_INPUT,
       title: "Third request in ms",
     });
@@ -159,13 +170,19 @@ describe("work request schemas and store", () => {
     ]);
   });
 
-  test("sorts by createdAt descending across timestamps and returns defensive copies", async () => {
-    vi.useFakeTimers();
+  test("sorts by createdAt descending across timestamps and returns isolated records", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-06-01T12:00:00.000Z"));
-    const oldest = createRequest({ ...VALID_INPUT, title: "Oldest item" });
+    const oldest = await createRequest({
+      ...VALID_INPUT,
+      title: "Oldest item",
+    });
 
     vi.setSystemTime(new Date("2026-06-01T12:00:05.000Z"));
-    const newest = createRequest({ ...VALID_INPUT, title: "Newest item" });
+    const newest = await createRequest({
+      ...VALID_INPUT,
+      title: "Newest item",
+    });
 
     const listed = await listRequests();
     expect(listed.map((item) => item.id)).toEqual([newest.id, oldest.id]);
@@ -178,24 +195,30 @@ describe("work request schemas and store", () => {
     expect(listedAgain[0].title).toBe("Newest item");
   });
 
-  test("stores records on globalThis and initializes via ??=", async () => {
-    delete globalForRequests.__workbotRequests;
-
+  test("persists records in the requests SQL table", async () => {
     expect(await listRequests()).toEqual([]);
-    expect(Array.isArray(readGlobalStore())).toBe(true);
 
-    const created = createRequest(VALID_INPUT);
-    const store = readGlobalStore();
-    expect(store).toHaveLength(1);
-    expect(store?.[0].id).toBe(created.id);
+    const created = await createRequest(VALID_INPUT);
+    const rows = await query<{ id: string; title: string; status: string }>(
+      "SELECT id, title, status FROM requests WHERE id = $1",
+      [created.id],
+    );
+
+    expect(rows).toEqual([
+      {
+        id: created.id,
+        title: VALID_INPUT.title,
+        status: "open",
+      },
+    ]);
   });
 
-  test("gets an existing request by id as a defensive copy and returns null when missing", async () => {
-    const first = createRequest({
+  test("gets an existing request by id as an isolated copy and returns null for unknown or non-UUID ids", async () => {
+    const first = await createRequest({
       ...VALID_INPUT,
       title: "First stored request",
     });
-    const second = createRequest({
+    const second = await createRequest({
       ...VALID_INPUT,
       title: "Second stored request",
       team: "finance",
@@ -222,8 +245,8 @@ describe("work request schemas and store", () => {
     expect(await getRequest("non-existent-id")).toBeNull();
   });
 
-  test("updates request status with Zod validation and returns null when id is missing", async () => {
-    const created = createRequest(VALID_INPUT);
+  test("updates request status with Zod validation and returns null when id is missing or non-UUID", async () => {
+    const created = await createRequest(VALID_INPUT);
 
     expect(RequestStatusSchema.parse("in_progress")).toBe("in_progress");
     expect(UpdateRequestSchema.parse({ status: "done" })).toEqual({
@@ -253,6 +276,7 @@ describe("work request schemas and store", () => {
         status: "done",
       }),
     ).toBeNull();
+    expect(await updateRequest("not-a-uuid", { status: "done" })).toBeNull();
 
     await expect(
       updateRequest(created.id, {
@@ -308,43 +332,39 @@ describe("work request schemas and store", () => {
   });
 
   test("filters listed requests by team, status, and combined criteria while preserving newest-first order", async () => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-06-01T12:00:00.000Z"));
 
-    const engOpen = createRequest({
+    const engOpen = await createRequest({
       ...VALID_INPUT,
       title: "Engineering open task",
       team: "engineering",
     });
-    const finInProgress = createRequest({
+    const finInProgress = await createRequest({
       ...VALID_INPUT,
       title: "Finance in progress task",
       team: "finance",
     });
-    const engInProgressOld = createRequest({
+    const engInProgressOld = await createRequest({
       ...VALID_INPUT,
       title: "Engineering in progress earlier",
       team: "engineering",
     });
-    const engInProgressNew = createRequest({
+    const engInProgressNew = await createRequest({
       ...VALID_INPUT,
       title: "Engineering in progress latest",
       team: "engineering",
     });
-    const opsDone = createRequest({
+    const opsDone = await createRequest({
       ...VALID_INPUT,
       title: "Operations completed task",
       team: "operations",
     });
 
-    const store = readGlobalStore();
-    if (!store) {
-      throw new Error("Expected request store to be initialized");
-    }
-    store[1].status = "in_progress";
-    store[2].status = "in_progress";
-    store[3].status = "in_progress";
-    store[4].status = "done";
+    await updateRequest(finInProgress.id, { status: "in_progress" });
+    await updateRequest(engInProgressOld.id, { status: "in_progress" });
+    await updateRequest(engInProgressNew.id, { status: "in_progress" });
+    await updateRequest(opsDone.id, { status: "done" });
 
     expect((await listRequests()).map((item) => item.id)).toEqual([
       opsDone.id,

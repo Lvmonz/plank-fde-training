@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { beforeEach, describe, expect, test, vi } from "vitest";
 
 const { redirectMock } = vi.hoisted(() => ({
   redirectMock: vi.fn((url: string): never => {
@@ -10,13 +10,10 @@ vi.mock("next/navigation", () => ({
   redirect: redirectMock,
 }));
 
-import { listRequests, type WorkRequest } from "@/lib/requests";
+import { query } from "@/lib/db";
+import { listRequests } from "@/lib/requests";
 
 import { submitRequestAction, type CreateRequestActionState } from "./actions";
-
-const globalForRequests = globalThis as typeof globalThis & {
-  __workbotRequests?: WorkRequest[];
-};
 
 const EMPTY_STATE: CreateRequestActionState = {
   fieldErrors: {},
@@ -37,13 +34,9 @@ function buildFormData(fields: Record<string, string>): FormData {
 }
 
 describe("submitRequestAction", () => {
-  beforeEach(() => {
-    globalForRequests.__workbotRequests = [];
+  beforeEach(async () => {
+    await query("DELETE FROM requests");
     redirectMock.mockClear();
-  });
-
-  afterEach(() => {
-    globalForRequests.__workbotRequests = [];
   });
 
   test("returns fieldErrors and does not persist or redirect on validation failure", async () => {

@@ -17,7 +17,7 @@ import {
   formatCreatedAt,
   formatTeamLabel,
 } from "@/lib/request-display";
-import type { WorkRequest } from "@/lib/requests";
+import type { WorkRequest } from "@/lib/request-model";
 
 export { formatCreatedAt, formatTeamLabel };
 

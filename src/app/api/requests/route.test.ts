@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
-import { createRequest, type WorkRequest } from "@/lib/requests";
+import { query } from "@/lib/db";
+import { createRequest } from "@/lib/requests";
 
 import { GET, POST } from "./route";
 import {
@@ -8,10 +9,6 @@ import {
   ErrorResponseSchema,
   ListRequestsResponseSchema,
 } from "./types";
-
-const globalForRequests = globalThis as typeof globalThis & {
-  __workbotRequests?: WorkRequest[];
-};
 
 const REQUESTS_URL = "http://localhost/api/requests";
 
@@ -24,13 +21,12 @@ function buildPostRequest(body: string): Request {
 }
 
 describe("/api/requests route handlers", () => {
-  beforeEach(() => {
-    globalForRequests.__workbotRequests = [];
+  beforeEach(async () => {
+    await query("DELETE FROM requests");
   });
 
   afterEach(() => {
     vi.useRealTimers();
-    globalForRequests.__workbotRequests = [];
   });
 
   test("GET returns 200 with an empty list when no requests exist", async () => {
@@ -45,17 +41,17 @@ describe("/api/requests route handlers", () => {
   });
 
   test("GET returns 200 with stored requests newest-first and ISO datetime strings", async () => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-06-01T12:00:00.000Z"));
 
-    const first = createRequest({
+    const first = await createRequest({
       title: "First ticket",
       details: "Provision access to analytics warehouse for operations.",
       team: "operations",
       priority: "low",
     });
 
-    const second = createRequest({
+    const second = await createRequest({
       title: "Second ticket in same ms",
       details: "Audit quarterly invoices across regional business units.",
       team: "finance",
@@ -64,7 +60,7 @@ describe("/api/requests route handlers", () => {
 
     vi.setSystemTime(new Date("2026-06-01T12:05:00.000Z"));
 
-    const third = createRequest({
+    const third = await createRequest({
       title: "Latest ticket",
       details: "Investigate intermittent webhook retries on billing service.",
       team: "engineering",

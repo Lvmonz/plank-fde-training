@@ -41,7 +41,7 @@ export async function POST(request: Request) {
     );
   }
 
-  const created = createRequest(parsed.data);
+  const created = await createRequest(parsed.data);
 
   return Response.json({ request: created }, { status: 201 });
 }

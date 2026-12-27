@@ -1,9 +1,11 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
+import { query } from "@/lib/db";
 import {
   STATUSES,
   createRequest,
+  updateRequest,
   type RequestStatus,
   type WorkRequest,
 } from "@/lib/requests";
@@ -15,10 +17,6 @@ import {
   summarizeRequests,
 } from "./admin-overview";
 import AdminOverviewPage from "./page";
-
-const globalForRequests = globalThis as typeof globalThis & {
-  __workbotRequests?: WorkRequest[];
-};
 
 function readStatusCountFromHtml(html: string, status: RequestStatus): number {
   const match = html.match(
@@ -33,13 +31,12 @@ function countRecentRequestRows(html: string): number {
 }
 
 describe("Admin overview page and summary", () => {
-  beforeEach(() => {
-    globalForRequests.__workbotRequests = [];
+  beforeEach(async () => {
+    await query("DELETE FROM requests");
   });
 
   afterEach(() => {
     vi.useRealTimers();
-    globalForRequests.__workbotRequests = [];
   });
 
   test("renders zero counts for all STATUSES and empty state when there are no requests", async () => {
@@ -59,7 +56,7 @@ describe("Admin overview page and summary", () => {
   });
 
   test("counts all requests across every status while limiting recent list to 5 newest items", async () => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({ toFake: ["Date"] });
 
     const seeds: Array<{
       title: string;
@@ -121,16 +118,15 @@ describe("Admin overview page and summary", () => {
 
     for (const seed of seeds) {
       vi.setSystemTime(new Date(seed.timestamp));
-      createRequest({
+      const created = await createRequest({
         title: seed.title,
         details: `Detailed workflow plan for ${seed.title}.`,
         team: seed.team,
         priority: seed.priority,
       });
 
-      const store = globalForRequests.__workbotRequests;
-      if (store && store.length > 0) {
-        store[store.length - 1].status = seed.status;
+      if (seed.status !== "open") {
+        await updateRequest(created.id, { status: seed.status });
       }
     }
 

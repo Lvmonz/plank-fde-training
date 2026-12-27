@@ -2,9 +2,17 @@ export interface AppConfig {
   readonly env: string;
   readonly commit: string;
   readonly siteUrl: string;
+  readonly databaseUrl: string;
+  readonly posthogKey: string;
+  readonly posthogHost: string;
+  readonly posthogApiHost: string;
+  readonly posthogProjectId: string;
+  readonly posthogPersonalKey: string;
 }
 
 const DEFAULT_SITE_URL = "http://localhost:3000";
+const DEFAULT_POSTHOG_HOST = "https://us.i.posthog.com";
+const DEFAULT_POSTHOG_API_HOST = "https://us.posthog.com";
 
 function normalizeSiteUrl(rawUrl: string | undefined): string | null {
   const trimmed = rawUrl?.trim();
@@ -44,5 +52,12 @@ export function getConfig(): AppConfig {
     env,
     commit: rawCommitSha ? rawCommitSha.slice(0, 7) : "local",
     siteUrl,
+    databaseUrl: process.env.DATABASE_URL?.trim() || "",
+    posthogKey: process.env.POSTHOG_KEY?.trim() || "",
+    posthogHost: process.env.POSTHOG_HOST?.trim() || DEFAULT_POSTHOG_HOST,
+    posthogApiHost:
+      process.env.POSTHOG_API_HOST?.trim() || DEFAULT_POSTHOG_API_HOST,
+    posthogProjectId: process.env.POSTHOG_PROJECT_ID?.trim() || "",
+    posthogPersonalKey: process.env.POSTHOG_PERSONAL_KEY?.trim() || "",
   };
 }

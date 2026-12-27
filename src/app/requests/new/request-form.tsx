@@ -19,7 +19,12 @@ import {
   NativeSelectOption,
 } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
-import { PRIORITIES, TEAMS } from "@/lib/requests";
+import {
+  PRIORITIES,
+  PRIORITY_LABELS,
+  TEAMS,
+  TEAM_LABELS,
+} from "@/lib/request-model";
 
 import { submitRequestAction, type CreateRequestActionState } from "./actions";
 
@@ -32,10 +37,6 @@ const INITIAL_FORM_STATE: CreateRequestActionState = {
     priority: PRIORITIES[1],
   },
 };
-
-function formatOptionLabel(value: string): string {
-  return value.charAt(0).toUpperCase() + value.slice(1);
-}
 
 export interface RequestFormProps {
   initialState?: CreateRequestActionState;
@@ -160,7 +161,7 @@ export function RequestForm({
               >
                 {TEAMS.map((team) => (
                   <NativeSelectOption key={team} value={team}>
-                    {formatOptionLabel(team)}
+                    {TEAM_LABELS[team]}
                   </NativeSelectOption>
                 ))}
               </NativeSelect>
@@ -197,7 +198,7 @@ export function RequestForm({
               >
                 {PRIORITIES.map((priority) => (
                   <NativeSelectOption key={priority} value={priority}>
-                    {formatOptionLabel(priority)}
+                    {PRIORITY_LABELS[priority]}
                   </NativeSelectOption>
                 ))}
               </NativeSelect>

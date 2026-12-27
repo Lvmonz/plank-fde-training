@@ -2,7 +2,7 @@ import { Suspense } from "react";
 import type { Metadata, ResolvingMetadata } from "next";
 
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
-import { STATUSES } from "@/lib/requests";
+import { STATUSES } from "@/lib/request-model";
 
 import { AdminOverviewContent } from "./admin-overview";
 

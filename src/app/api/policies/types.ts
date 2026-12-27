@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import { POLICY_SLUG_PATTERN, PolicyFrontMatterSchema } from "@/lib/policies";
-import { TEAMS } from "@/lib/requests";
+import { TEAMS } from "@/lib/request-model";
 
 export const ListPoliciesQuerySchema = z.object({
   team: z.enum(TEAMS).optional(),

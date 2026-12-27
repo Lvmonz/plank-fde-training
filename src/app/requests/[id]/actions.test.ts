@@ -1,5 +1,5 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { beforeEach, describe, expect, test, vi } from "vitest";
 
 const { refreshMock, notFoundMock } = vi.hoisted(() => ({
   refreshMock: vi.fn(),
@@ -22,20 +22,16 @@ vi.mock("next/navigation", () => ({
 
 import { AdminOverviewContent } from "@/app/admin/admin-overview";
 import { RequestsList } from "@/app/requests/requests-list";
+import { query } from "@/lib/db";
 import {
   createRequest,
   getRequest,
   listRequests,
   type RequestStatus,
-  type WorkRequest,
 } from "@/lib/requests";
 
 import { setStatus } from "./actions";
 import { RequestDetailContent } from "./request-detail";
-
-const globalForRequests = globalThis as typeof globalThis & {
-  __workbotRequests?: WorkRequest[];
-};
 
 function readStatusCountFromHtml(html: string, status: RequestStatus): number {
   const match = html.match(
@@ -46,18 +42,14 @@ function readStatusCountFromHtml(html: string, status: RequestStatus): number {
 }
 
 describe("setStatus server action", () => {
-  beforeEach(() => {
-    globalForRequests.__workbotRequests = [];
+  beforeEach(async () => {
+    await query("DELETE FROM requests");
     refreshMock.mockClear();
     notFoundMock.mockClear();
   });
 
-  afterEach(() => {
-    globalForRequests.__workbotRequests = [];
-  });
-
   test("validates id and status, updates stored request, and calls refresh()", async () => {
-    const created = createRequest({
+    const created = await createRequest({
       title: "Provision staging database",
       details: "Need a staging database instance for integration testing.",
       team: "engineering",
@@ -76,7 +68,7 @@ describe("setStatus server action", () => {
   });
 
   test("rejects invalid id or invalid status without mutating store or refreshing", async () => {
-    const created = createRequest({
+    const created = await createRequest({
       title: "Reconcile vendor billing",
       details: "Compare monthly billing exports against ERP invoices.",
       team: "finance",
@@ -100,7 +92,7 @@ describe("setStatus server action", () => {
   });
 
   test("keeps detail page, /requests list, and /admin overview counts synchronized after transitions", async () => {
-    const target = createRequest({
+    const target = await createRequest({
       title: "Migrate support escalation routing",
       details:
         "Switch priority support alerts to the new on-call rotation group.",
@@ -108,7 +100,7 @@ describe("setStatus server action", () => {
       priority: "high",
     });
 
-    createRequest({
+    await createRequest({
       title: "Audit quarterly access logs",
       details: "Review IAM permissions across production services for Q4.",
       team: "operations",
