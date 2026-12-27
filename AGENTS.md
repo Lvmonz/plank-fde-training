@@ -8,7 +8,7 @@ Enterprise workflow platform built with Next.js 16 (App Router), TypeScript (str
 - `pnpm build` — Create production build
 - `pnpm start` — Run production server
 - `pnpm lint` — Run ESLint
-- `pnpm check` — Full quality gate (`eslint --max-warnings 0` → `prettier --check .` → `next typegen && tsc --noEmit` → `next build`)
+- `pnpm check` — Full quality gate (`eslint --max-warnings 0` → `prettier --check .` → `pnpm typecheck` → `pnpm test` → `next build` → `pnpm --filter workbot-site check`)
 
 **Mandatory rule:** Run `pnpm check` after every code change and ensure 0 errors and 0 warnings before finishing.
 
@@ -16,10 +16,12 @@ Enterprise workflow platform built with Next.js 16 (App Router), TypeScript (str
 
 - **Directory Structure (`src/` with `@/*` alias):**
   - `src/app/` — App Router layouts, pages, and global styles (`globals.css`)
-  - `src/app/api/<name>/route.ts` — Route Handlers (backend APIs)
+  - `src/app/api/<name>/route.ts` — Route Handlers (backend APIs; see `src/app/api/CLAUDE.md`)
   - `src/components/ui/` — shadcn/ui primitives; `src/components/` — shared feature/layout components
   - `src/hooks/` — Client-side custom React hooks
   - `src/lib/` — Shared utilities (`utils.ts`), centralized config (`config.ts`), and domain helpers
+  - `content/policies/` — Company policy Markdown documents (see `content/policies/CLAUDE.md`)
+  - `site/` — Standalone public marketing site workspace (`workbot-site`, port `3001`; see `site/AGENTS.md`)
 - **Server Components by Default:** Components render on the server and ship zero client JavaScript by default. Add `'use client'` only to the smallest leaf component that requires browser APIs, event listeners, or React state/effects.
 - **Centralized Config (`src/lib/config.ts`):** Read `process.env` with local fallback defaults exclusively in `src/lib/config.ts`. Never access `process.env` directly anywhere else.
 - **Route Handlers:** Export named HTTP method functions (e.g., `GET`) returning `Response.json(...)` in `src/app/api/<name>/route.ts`. Never place `route.ts` and `page.tsx` at the same route segment level.

@@ -11,7 +11,7 @@
     "test": "vitest run",
     "check:logs": "grep -rn \"console\\.log\" src/ || true",
     "check:env": "node .claude/skills/pre-deploy/check-env.mjs",
-    "check": "eslint --max-warnings 0 && prettier --check . && pnpm typecheck && pnpm test && next build"
+    "check": "eslint --max-warnings 0 && prettier --check . && pnpm typecheck && pnpm test && next build && pnpm --filter workbot-site check"
   },
   "dependencies": {
     "class-variance-authority": "^0.7.1",
