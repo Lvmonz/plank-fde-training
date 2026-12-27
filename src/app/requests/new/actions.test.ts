@@ -128,6 +128,7 @@ describe("submitRequestAction", () => {
       requestId: stored[0]?.id,
       team: "engineering",
       priority: "high",
+      status: "open",
     });
   });
 });

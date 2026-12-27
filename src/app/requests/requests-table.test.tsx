@@ -1,6 +1,14 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
+const { trackMock } = vi.hoisted(() => ({
+  trackMock: vi.fn(async () => {}),
+}));
+
+vi.mock("@/lib/analytics", () => ({
+  track: trackMock,
+}));
+
 import { query } from "@/lib/db";
 import { createRequest, updateRequest, type WorkRequest } from "@/lib/requests";
 
@@ -12,6 +20,7 @@ import { RequestsTable, formatCreatedAt } from "./requests-table";
 describe("RequestsList and RequestsTable", () => {
   beforeEach(async () => {
     await query("DELETE FROM requests");
+    trackMock.mockClear();
   });
 
   afterEach(() => {
@@ -27,6 +36,11 @@ describe("RequestsList and RequestsTable", () => {
     expect(html).toContain('href="/requests/new"');
     expect(html).not.toContain("<table");
     expect(html).not.toContain("<thead");
+    expect(trackMock).toHaveBeenCalledTimes(1);
+    expect(trackMock).toHaveBeenCalledWith("request_list_viewed", {
+      hasActiveFilters: false,
+      resultCount: 0,
+    });
   });
 
   test("renders requests table newest-first with title, team, priority badge, status badge, and created time", async () => {
@@ -196,6 +210,13 @@ describe("RequestsList and RequestsTable", () => {
     expect(html).toContain('href="/requests?team=engineering&amp;status=done"');
     expect(html).toContain("Clear filters");
     expect(html).toContain('href="/requests"');
+    expect(trackMock).toHaveBeenCalledTimes(1);
+    expect(trackMock).toHaveBeenCalledWith("request_list_viewed", {
+      team: "engineering",
+      status: "in_progress",
+      hasActiveFilters: true,
+      resultCount: 1,
+    });
   });
 
   test("silently ignores invalid query params and keeps valid ones without crashing", async () => {
@@ -239,6 +260,15 @@ describe("RequestsList and RequestsTable", () => {
     expect(mixedHtml).toContain(
       'href="/requests?team=support&amp;status=done"',
     );
+    expect(trackMock).toHaveBeenNthCalledWith(1, "request_list_viewed", {
+      hasActiveFilters: false,
+      resultCount: 2,
+    });
+    expect(trackMock).toHaveBeenNthCalledWith(2, "request_list_viewed", {
+      team: "support",
+      hasActiveFilters: true,
+      resultCount: 1,
+    });
   });
 
   test("renders filtered empty state with Clear filters link when no requests match active filters", async () => {

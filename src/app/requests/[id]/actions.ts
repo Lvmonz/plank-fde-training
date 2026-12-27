@@ -28,7 +28,7 @@ export async function setStatus(
 
   const existing = await getRequest(parsed.data.id);
 
-  if (!existing) {
+  if (!existing || existing.status === parsed.data.status) {
     return;
   }
 
@@ -43,6 +43,7 @@ export async function setStatus(
   await track("request_status_changed", {
     requestId: updated.id,
     team: updated.team,
+    priority: updated.priority,
     previousStatus: existing.status,
     status: updated.status,
   });
