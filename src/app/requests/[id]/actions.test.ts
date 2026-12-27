@@ -69,6 +69,7 @@ describe("setStatus server action", () => {
     expect(trackMock).toHaveBeenNthCalledWith(1, "request_status_changed", {
       requestId: created.id,
       team: "engineering",
+      priority: "high",
       previousStatus: "open",
       status: "in_progress",
     });
@@ -80,9 +81,25 @@ describe("setStatus server action", () => {
     expect(trackMock).toHaveBeenNthCalledWith(2, "request_status_changed", {
       requestId: created.id,
       team: "engineering",
+      priority: "high",
       previousStatus: "in_progress",
       status: "done",
     });
+  });
+
+  test("ignores no-op transition to the current status without refreshing or tracking", async () => {
+    const created = await createRequest({
+      title: "Verify idempotent status transitions",
+      details: "Ensure re-submitting the active status does not emit events.",
+      team: "operations",
+      priority: "low",
+    });
+
+    await setStatus(created.id, "open");
+
+    expect((await getRequest(created.id))?.status).toBe("open");
+    expect(refreshMock).not.toHaveBeenCalled();
+    expect(trackMock).not.toHaveBeenCalled();
   });
 
   test("rejects invalid id or invalid status without mutating store or refreshing", async () => {

@@ -56,6 +56,7 @@ export async function submitRequestAction(
     requestId: created.id,
     team: created.team,
     priority: created.priority,
+    status: created.status,
   });
   redirect("/requests");
 }

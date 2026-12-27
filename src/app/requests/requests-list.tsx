@@ -1,3 +1,4 @@
+import { track } from "@/lib/analytics";
 import { listRequests, parseRequestFilters } from "@/lib/requests";
 
 import { RequestFilters } from "./request-filters";
@@ -13,6 +14,13 @@ export async function RequestsList({ searchParams }: RequestsListProps = {}) {
   const requests = await listRequests(filters);
   const hasActiveFilters =
     filters.team !== undefined || filters.status !== undefined;
+
+  await track("request_list_viewed", {
+    ...(filters.team ? { team: filters.team } : {}),
+    ...(filters.status ? { status: filters.status } : {}),
+    hasActiveFilters,
+    resultCount: requests.length,
+  });
 
   return (
     <div className="flex flex-col gap-4">
