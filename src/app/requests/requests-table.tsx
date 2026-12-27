@@ -24,9 +24,14 @@ export { formatCreatedAt, formatTeamLabel };
 export interface RequestsTableProps {
   requests: WorkRequest[];
   now?: Date;
+  hasActiveFilters?: boolean;
 }
 
-export function RequestsTable({ requests, now }: RequestsTableProps) {
+export function RequestsTable({
+  requests,
+  now,
+  hasActiveFilters = false,
+}: RequestsTableProps) {
   if (requests.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-border bg-muted/30 px-6 py-10 text-center">
@@ -35,19 +40,26 @@ export function RequestsTable({ requests, now }: RequestsTableProps) {
         </div>
         <div className="space-y-1">
           <h2 className="text-sm font-semibold text-foreground">
-            No requests yet
+            {hasActiveFilters ? "No matching requests" : "No requests yet"}
           </h2>
           <p className="max-w-sm text-sm text-muted-foreground">
-            Create your first workflow request to start tracking team operations
-            in WorkBot.
+            {hasActiveFilters
+              ? "No workflow requests match the selected team and status filters."
+              : "Create your first workflow request to start tracking team operations in WorkBot."}
           </p>
         </div>
-        <Button asChild variant="outline" size="sm" className="mt-1">
-          <Link href="/requests/new">
-            <Plus />
-            Create Request
-          </Link>
-        </Button>
+        {hasActiveFilters ? (
+          <Button asChild variant="outline" size="sm" className="mt-1">
+            <Link href="/requests">Clear filters</Link>
+          </Button>
+        ) : (
+          <Button asChild variant="outline" size="sm" className="mt-1">
+            <Link href="/requests/new">
+              <Plus />
+              Create Request
+            </Link>
+          </Button>
+        )}
       </div>
     );
   }

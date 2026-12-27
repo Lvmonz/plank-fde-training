@@ -4,6 +4,7 @@ import { ZodError } from "zod";
 import {
   CreateRequestSchema,
   PRIORITIES,
+  RequestFiltersSchema,
   RequestStatusSchema,
   STATUSES,
   TEAMS,
@@ -12,6 +13,7 @@ import {
   createRequest,
   getRequest,
   listRequests,
+  parseRequestFilters,
   updateRequest,
   type CreateRequestInput,
   type WorkRequest,
@@ -258,5 +260,122 @@ describe("work request schemas and store", () => {
       }),
     ).rejects.toThrow(ZodError);
     expect((await getRequest(created.id))?.status).toBe("done");
+  });
+
+  test("parses valid request filters and silently ignores invalid or array query params", () => {
+    expect(parseRequestFilters()).toEqual({
+      team: undefined,
+      status: undefined,
+    });
+    expect(
+      parseRequestFilters({ team: "engineering", status: "in_progress" }),
+    ).toEqual({
+      team: "engineering",
+      status: "in_progress",
+    });
+    expect(
+      parseRequestFilters({
+        team: "invalid-team",
+        status: "done",
+        extra: "ignored",
+      }),
+    ).toEqual({
+      team: undefined,
+      status: "done",
+    });
+    expect(
+      parseRequestFilters({
+        team: "finance",
+        status: "archived",
+      }),
+    ).toEqual({
+      team: "finance",
+      status: undefined,
+    });
+    expect(
+      RequestFiltersSchema.parse({
+        team: ["engineering", "finance"],
+        status: ["open", "done"],
+      }),
+    ).toEqual({
+      team: undefined,
+      status: undefined,
+    });
+    expect(parseRequestFilters({ team: "", status: "   " })).toEqual({
+      team: undefined,
+      status: undefined,
+    });
+  });
+
+  test("filters listed requests by team, status, and combined criteria while preserving newest-first order", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-06-01T12:00:00.000Z"));
+
+    const engOpen = createRequest({
+      ...VALID_INPUT,
+      title: "Engineering open task",
+      team: "engineering",
+    });
+    const finInProgress = createRequest({
+      ...VALID_INPUT,
+      title: "Finance in progress task",
+      team: "finance",
+    });
+    const engInProgressOld = createRequest({
+      ...VALID_INPUT,
+      title: "Engineering in progress earlier",
+      team: "engineering",
+    });
+    const engInProgressNew = createRequest({
+      ...VALID_INPUT,
+      title: "Engineering in progress latest",
+      team: "engineering",
+    });
+    const opsDone = createRequest({
+      ...VALID_INPUT,
+      title: "Operations completed task",
+      team: "operations",
+    });
+
+    const store = readGlobalStore();
+    if (!store) {
+      throw new Error("Expected request store to be initialized");
+    }
+    store[1].status = "in_progress";
+    store[2].status = "in_progress";
+    store[3].status = "in_progress";
+    store[4].status = "done";
+
+    expect((await listRequests()).map((item) => item.id)).toEqual([
+      opsDone.id,
+      engInProgressNew.id,
+      engInProgressOld.id,
+      finInProgress.id,
+      engOpen.id,
+    ]);
+
+    expect(
+      (await listRequests({ team: "engineering" })).map((item) => item.id),
+    ).toEqual([engInProgressNew.id, engInProgressOld.id, engOpen.id]);
+
+    expect(
+      (await listRequests({ status: "in_progress" })).map((item) => item.id),
+    ).toEqual([engInProgressNew.id, engInProgressOld.id, finInProgress.id]);
+
+    const combined = await listRequests({
+      team: "engineering",
+      status: "in_progress",
+    });
+    expect(combined.map((item) => item.id)).toEqual([
+      engInProgressNew.id,
+      engInProgressOld.id,
+    ]);
+
+    combined[0].title = "Mutated filtered copy";
+    const refreshed = await listRequests({
+      team: "engineering",
+      status: "in_progress",
+    });
+    expect(refreshed[0].title).toBe("Engineering in progress latest");
   });
 });

@@ -1,9 +1,23 @@
-import { listRequests } from "@/lib/requests";
+import { listRequests, parseRequestFilters } from "@/lib/requests";
 
+import { RequestFilters } from "./request-filters";
 import { RequestsTable } from "./requests-table";
 
-export async function RequestsList() {
-  const requests = await listRequests();
+export interface RequestsListProps {
+  searchParams?: Promise<Record<string, string | string[] | undefined>>;
+}
 
-  return <RequestsTable requests={requests} />;
+export async function RequestsList({ searchParams }: RequestsListProps = {}) {
+  const resolvedSearchParams = searchParams ? await searchParams : undefined;
+  const filters = parseRequestFilters(resolvedSearchParams);
+  const requests = await listRequests(filters);
+  const hasActiveFilters =
+    filters.team !== undefined || filters.status !== undefined;
+
+  return (
+    <div className="flex flex-col gap-4">
+      <RequestFilters activeTeam={filters.team} activeStatus={filters.status} />
+      <RequestsTable requests={requests} hasActiveFilters={hasActiveFilters} />
+    </div>
+  );
 }

@@ -29,29 +29,49 @@ export async function generateMetadata(
 
 function RequestsListFallback() {
   return (
-    <div
-      aria-busy="true"
-      className="overflow-hidden rounded-xl border border-border bg-card"
-    >
-      <div className="border-b border-border bg-muted/50 px-4 py-3 sm:px-5">
-        <div className="h-4 w-48 animate-pulse rounded bg-muted" />
+    <div aria-busy="true" className="flex flex-col gap-4">
+      <div className="flex flex-col gap-3 rounded-xl border border-border bg-card p-3.5 sm:p-4">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <div className="mr-1 h-4 w-12 animate-pulse rounded bg-muted" />
+          {[0, 1, 2, 3, 4].map((item) => (
+            <div
+              key={item}
+              className="h-6 w-16 animate-pulse rounded-md bg-muted"
+            />
+          ))}
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <div className="mr-1 h-4 w-12 animate-pulse rounded bg-muted" />
+          {[0, 1, 2, 3].map((item) => (
+            <div
+              key={item}
+              className="h-6 w-16 animate-pulse rounded-md bg-muted"
+            />
+          ))}
+        </div>
       </div>
-      <div className="divide-y divide-border">
-        {[0, 1, 2].map((row) => (
-          <div
-            key={row}
-            className="flex items-center justify-between gap-4 px-4 py-3.5 sm:px-5"
-          >
-            <div className="h-4 w-56 max-w-full animate-pulse rounded bg-muted" />
-            <div className="h-5 w-16 shrink-0 animate-pulse rounded-4xl bg-muted" />
-          </div>
-        ))}
+
+      <div className="overflow-hidden rounded-xl border border-border bg-card">
+        <div className="border-b border-border bg-muted/50 px-4 py-3 sm:px-5">
+          <div className="h-4 w-48 animate-pulse rounded bg-muted" />
+        </div>
+        <div className="divide-y divide-border">
+          {[0, 1, 2].map((row) => (
+            <div
+              key={row}
+              className="flex items-center justify-between gap-4 px-4 py-3.5 sm:px-5"
+            >
+              <div className="h-4 w-56 max-w-full animate-pulse rounded bg-muted" />
+              <div className="h-5 w-16 shrink-0 animate-pulse rounded-4xl bg-muted" />
+            </div>
+          ))}
+        </div>
       </div>
     </div>
   );
 }
 
-export default function RequestsPage() {
+export default function RequestsPage(props: PageProps<"/requests">) {
   return (
     <div className="flex flex-1 flex-col bg-background text-foreground">
       <SiteHeader />
@@ -76,7 +96,7 @@ export default function RequestsPage() {
         </div>
 
         <Suspense fallback={<RequestsListFallback />}>
-          <RequestsList />
+          <RequestsList searchParams={props.searchParams} />
         </Suspense>
       </main>
     </div>
