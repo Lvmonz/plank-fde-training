@@ -21,6 +21,7 @@ vi.mock("next/navigation", () => ({
   notFound: notFoundMock,
 }));
 
+import { query } from "@/lib/db";
 import {
   STATUSES,
   createRequest,
@@ -31,10 +32,6 @@ import {
 
 import RequestDetailPage from "./page";
 import { RequestDetailCard, RequestDetailContent } from "./request-detail";
-
-const globalForRequests = globalThis as typeof globalThis & {
-  __workbotRequests?: WorkRequest[];
-};
 
 interface ElementWithProps {
   children?: ReactNode;
@@ -67,22 +64,21 @@ function collectElements(
 }
 
 describe("RequestDetailPage, RequestDetailContent, and RequestDetailCard", () => {
-  beforeEach(() => {
-    globalForRequests.__workbotRequests = [];
+  beforeEach(async () => {
+    await query("DELETE FROM requests");
     refreshMock.mockClear();
     notFoundMock.mockClear();
   });
 
   afterEach(() => {
     vi.useRealTimers();
-    globalForRequests.__workbotRequests = [];
   });
 
   test("renders request title, full details, team/priority/status badges, and created timestamp", async () => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-06-01T14:30:00.000Z"));
 
-    const created = createRequest({
+    const created = await createRequest({
       title: "Migrate billing webhook signatures",
       details:
         "Rotate HMAC secrets across all production billing endpoints.\nVerify retry delivery before removing legacy keys.",
@@ -162,7 +158,7 @@ describe("RequestDetailPage, RequestDetailContent, and RequestDetailCard", () =>
   });
 
   test("invoking a button formAction updates the stored request status and refreshes", async () => {
-    const created = createRequest({
+    const created = await createRequest({
       title: "Automate invoice reconciliation",
       details: "Sync monthly vendor statements into finance ledger nightly.",
       team: "finance",

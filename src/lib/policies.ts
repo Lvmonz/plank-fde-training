@@ -3,7 +3,7 @@ import path from "node:path";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 
-import { TEAMS, type Team } from "@/lib/requests";
+import { TEAMS, type Team } from "@/lib/request-model";
 
 export const POLICY_SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 export const POLICY_FILE_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*\.md$/;

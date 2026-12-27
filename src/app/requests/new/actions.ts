@@ -50,6 +50,6 @@ export async function submitRequestAction(
     };
   }
 
-  createRequest(parsed.data);
+  await createRequest(parsed.data);
   redirect("/requests");
 }

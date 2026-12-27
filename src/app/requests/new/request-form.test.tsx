@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, test } from "vitest";
 
-import { PRIORITIES, TEAMS } from "@/lib/requests";
+import { PRIORITIES, TEAMS } from "@/lib/request-model";
 
 import { RequestForm } from "./request-form";
 

@@ -9,7 +9,7 @@ import {
   type RequestListFilters,
   type RequestStatus,
   type Team,
-} from "@/lib/requests";
+} from "@/lib/request-model";
 
 export function buildRequestsFilterHref(filters: RequestListFilters): string {
   const params = new URLSearchParams();

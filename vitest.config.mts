@@ -9,5 +9,9 @@ export default defineConfig({
   },
   test: {
     exclude: [...configDefaults.exclude, "site/**"],
+    env: {
+      DATABASE_URL: "memory://",
+      POSTHOG_KEY: "",
+    },
   },
 });

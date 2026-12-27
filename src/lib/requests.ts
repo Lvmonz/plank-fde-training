@@ -2,91 +2,69 @@ import { randomUUID } from "node:crypto";
 import { io } from "next/cache";
 import { z } from "zod";
 
-export const TEAMS = [
-  "operations",
-  "finance",
-  "support",
-  "engineering",
-] as const;
+import { query } from "@/lib/db";
+import {
+  CreateRequestSchema,
+  UpdateRequestSchema,
+  WorkRequestSchema,
+  type CreateRequestInput,
+  type RequestListFilters,
+  type UpdateRequestInput,
+  type WorkRequest,
+} from "@/lib/request-model";
 
-export const PRIORITIES = ["low", "medium", "high"] as const;
+export * from "@/lib/request-model";
 
-export const STATUSES = ["open", "in_progress", "done"] as const;
+const SELECT_REQUEST_COLUMNS = `id, title, details, team, priority, status, created_at AS "createdAt"`;
 
-export type Team = (typeof TEAMS)[number];
-export type Priority = (typeof PRIORITIES)[number];
-export type RequestStatus = (typeof STATUSES)[number];
-
-export const CreateRequestSchema = z.object({
-  title: z
-    .string()
-    .trim()
-    .min(3, "Title must be at least 3 characters")
-    .max(120, "Title must be at most 120 characters"),
-  details: z
-    .string()
-    .trim()
-    .min(10, "Details must be at least 10 characters")
-    .max(2000, "Details must be at most 2000 characters"),
-  team: z.enum(TEAMS),
-  priority: z.enum(PRIORITIES),
-});
-
-export const RequestStatusSchema = z.enum(STATUSES);
-
-export const UpdateRequestSchema = z.object({
-  status: RequestStatusSchema,
-});
-
-export const WorkRequestSchema = CreateRequestSchema.extend({
-  id: z.uuid(),
-  status: RequestStatusSchema,
-  createdAt: z.date(),
-});
-
-export const RequestFiltersSchema = z.object({
-  team: z.enum(TEAMS).optional().catch(undefined),
-  status: z.enum(STATUSES).optional().catch(undefined),
-});
-
-export type CreateRequestInput = z.infer<typeof CreateRequestSchema>;
-export type UpdateRequestInput = z.infer<typeof UpdateRequestSchema>;
-export type WorkRequest = z.infer<typeof WorkRequestSchema>;
-export type RequestListFilters = z.infer<typeof RequestFiltersSchema>;
-
-export function parseRequestFilters(
-  input?: Record<string, string | string[] | undefined>,
-): RequestListFilters {
-  return RequestFiltersSchema.parse(input ?? {});
-}
-
-const globalForRequests = globalThis as typeof globalThis & {
-  __workbotRequests?: WorkRequest[];
+const globalForClock = globalThis as typeof globalThis & {
+  __workbotLastCreatedAt?: { ms: number; seq: number };
 };
 
-function getRequestStore(): WorkRequest[] {
-  return (globalForRequests.__workbotRequests ??= []);
-}
-
-function cloneRequest(request: WorkRequest): WorkRequest {
-  return {
-    ...request,
-    createdAt: new Date(request.createdAt.getTime()),
-  };
-}
-
-export function createRequest(input: CreateRequestInput): WorkRequest {
-  const parsed = CreateRequestSchema.parse(input);
-  const record = WorkRequestSchema.parse({
-    ...parsed,
-    id: randomUUID(),
-    status: "open",
-    createdAt: new Date(),
+function nextCreatedAtIso(): string {
+  const nowMs = Date.now();
+  const state = (globalForClock.__workbotLastCreatedAt ??= {
+    ms: -1,
+    seq: 0,
   });
 
-  getRequestStore().push(record);
+  if (nowMs === state.ms) {
+    state.seq += 1;
+  } else {
+    state.ms = nowMs;
+    state.seq = 0;
+  }
 
-  return cloneRequest(record);
+  const extraMs = Math.floor(state.seq / 1000);
+  const micros = state.seq % 1000;
+  const baseIso = new Date(nowMs + extraMs).toISOString();
+
+  return `${baseIso.slice(0, -1)}${String(micros).padStart(3, "0")}Z`;
+}
+
+export async function createRequest(
+  input: CreateRequestInput,
+): Promise<WorkRequest> {
+  const parsed = CreateRequestSchema.parse(input);
+  const id = randomUUID();
+  const createdAt = nextCreatedAtIso();
+
+  const rows = await query(
+    `INSERT INTO requests (id, title, details, team, priority, status, created_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7)
+     RETURNING ${SELECT_REQUEST_COLUMNS}`,
+    [
+      id,
+      parsed.title,
+      parsed.details,
+      parsed.team,
+      parsed.priority,
+      "open",
+      createdAt,
+    ],
+  );
+
+  return WorkRequestSchema.parse(rows[0]);
 }
 
 export async function listRequests(
@@ -94,26 +72,44 @@ export async function listRequests(
 ): Promise<WorkRequest[]> {
   await io();
 
-  const team = filters?.team;
-  const status = filters?.status;
+  const conditions: string[] = [];
+  const params: unknown[] = [];
 
-  return getRequestStore()
-    .filter(
-      (request) =>
-        (team === undefined || request.team === team) &&
-        (status === undefined || request.status === status),
-    )
-    .map(cloneRequest)
-    .reverse()
-    .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+  if (filters?.team !== undefined) {
+    params.push(filters.team);
+    conditions.push(`team = $${params.length}`);
+  }
+
+  if (filters?.status !== undefined) {
+    params.push(filters.status);
+    conditions.push(`status = $${params.length}`);
+  }
+
+  const whereClause =
+    conditions.length > 0 ? ` WHERE ${conditions.join(" AND ")}` : "";
+
+  const rows = await query(
+    `SELECT ${SELECT_REQUEST_COLUMNS} FROM requests${whereClause} ORDER BY created_at DESC`,
+    params,
+  );
+
+  return rows.map((row) => WorkRequestSchema.parse(row));
 }
 
 export async function getRequest(id: string): Promise<WorkRequest | null> {
   await io();
 
-  const found = getRequestStore().find((request) => request.id === id);
+  const parsedId = z.uuid().safeParse(id);
+  if (!parsedId.success) {
+    return null;
+  }
 
-  return found ? cloneRequest(found) : null;
+  const rows = await query(
+    `SELECT ${SELECT_REQUEST_COLUMNS} FROM requests WHERE id = $1`,
+    [parsedId.data],
+  );
+
+  return rows[0] ? WorkRequestSchema.parse(rows[0]) : null;
 }
 
 export async function updateRequest(
@@ -123,13 +119,15 @@ export async function updateRequest(
   await io();
 
   const parsed = UpdateRequestSchema.parse(input);
-  const record = getRequestStore().find((item) => item.id === id);
-
-  if (!record) {
+  const parsedId = z.uuid().safeParse(id);
+  if (!parsedId.success) {
     return null;
   }
 
-  record.status = parsed.status;
+  const rows = await query(
+    `UPDATE requests SET status = $1 WHERE id = $2 RETURNING ${SELECT_REQUEST_COLUMNS}`,
+    [parsed.status, parsedId.data],
+  );
 
-  return cloneRequest(record);
+  return rows[0] ? WorkRequestSchema.parse(rows[0]) : null;
 }
