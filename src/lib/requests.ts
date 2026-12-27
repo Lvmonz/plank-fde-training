@@ -32,13 +32,20 @@ export const CreateRequestSchema = z.object({
   priority: z.enum(PRIORITIES),
 });
 
+export const RequestStatusSchema = z.enum(STATUSES);
+
+export const UpdateRequestSchema = z.object({
+  status: RequestStatusSchema,
+});
+
 export const WorkRequestSchema = CreateRequestSchema.extend({
   id: z.uuid(),
-  status: z.enum(STATUSES),
+  status: RequestStatusSchema,
   createdAt: z.date(),
 });
 
 export type CreateRequestInput = z.infer<typeof CreateRequestSchema>;
+export type UpdateRequestInput = z.infer<typeof UpdateRequestSchema>;
 export type WorkRequest = z.infer<typeof WorkRequestSchema>;
 
 const globalForRequests = globalThis as typeof globalThis & {
@@ -85,4 +92,22 @@ export async function getRequest(id: string): Promise<WorkRequest | null> {
   const found = getRequestStore().find((request) => request.id === id);
 
   return found ? cloneRequest(found) : null;
+}
+
+export async function updateRequest(
+  id: string,
+  input: UpdateRequestInput,
+): Promise<WorkRequest | null> {
+  await io();
+
+  const parsed = UpdateRequestSchema.parse(input);
+  const record = getRequestStore().find((item) => item.id === id);
+
+  if (!record) {
+    return null;
+  }
+
+  record.status = parsed.status;
+
+  return cloneRequest(record);
 }

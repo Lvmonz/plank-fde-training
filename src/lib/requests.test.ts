@@ -4,12 +4,15 @@ import { ZodError } from "zod";
 import {
   CreateRequestSchema,
   PRIORITIES,
+  RequestStatusSchema,
   STATUSES,
   TEAMS,
+  UpdateRequestSchema,
   WorkRequestSchema,
   createRequest,
   getRequest,
   listRequests,
+  updateRequest,
   type CreateRequestInput,
   type WorkRequest,
 } from "@/lib/requests";
@@ -199,18 +202,61 @@ describe("work request schemas and store", () => {
 
     const found = await getRequest(second.id);
     expect(found).toEqual(second);
+    expect(found?.createdAt).toBeInstanceOf(Date);
 
     if (found) {
       found.title = "Mutated detail title";
+      found.status = "done";
       found.createdAt.setUTCFullYear(2000);
     }
 
     const foundAgain = await getRequest(second.id);
     expect(foundAgain?.title).toBe("Second stored request");
+    expect(foundAgain?.status).toBe("open");
     expect(foundAgain?.createdAt.getTime()).toBe(second.createdAt.getTime());
 
     expect(await getRequest(first.id)).toEqual(first);
     expect(await getRequest("00000000-0000-4000-8000-000000000000")).toBeNull();
     expect(await getRequest("non-existent-id")).toBeNull();
+  });
+
+  test("updates request status with Zod validation and returns null when id is missing", async () => {
+    const created = createRequest(VALID_INPUT);
+
+    expect(RequestStatusSchema.parse("in_progress")).toBe("in_progress");
+    expect(UpdateRequestSchema.parse({ status: "done" })).toEqual({
+      status: "done",
+    });
+
+    const inProgress = await updateRequest(created.id, {
+      status: "in_progress",
+    });
+    expect(inProgress).not.toBeNull();
+    expect(inProgress?.status).toBe("in_progress");
+    expect(inProgress?.title).toBe(created.title);
+    expect(inProgress?.details).toBe(created.details);
+    expect(inProgress?.createdAt.getTime()).toBe(created.createdAt.getTime());
+
+    if (inProgress) {
+      inProgress.status = "open";
+    }
+    expect((await getRequest(created.id))?.status).toBe("in_progress");
+
+    const done = await updateRequest(created.id, { status: "done" });
+    expect(done?.status).toBe("done");
+    expect((await listRequests())[0]?.status).toBe("done");
+
+    expect(
+      await updateRequest("00000000-0000-4000-8000-000000000000", {
+        status: "done",
+      }),
+    ).toBeNull();
+
+    await expect(
+      updateRequest(created.id, {
+        status: "archived" as WorkRequest["status"],
+      }),
+    ).rejects.toThrow(ZodError);
+    expect((await getRequest(created.id))?.status).toBe("done");
   });
 });

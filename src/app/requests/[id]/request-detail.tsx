@@ -2,10 +2,12 @@ import { notFound } from "next/navigation";
 import { Calendar } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import {
   Card,
   CardContent,
   CardDescription,
+  CardFooter,
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
@@ -14,9 +16,12 @@ import {
   STATUS_BADGE_CLASSES,
   formatCreatedAt,
   formatDetailedTimestamp,
+  formatStatusLabel,
   formatTeamLabel,
 } from "@/lib/request-display";
-import { getRequest, type WorkRequest } from "@/lib/requests";
+import { STATUSES, getRequest, type WorkRequest } from "@/lib/requests";
+
+import { setStatus } from "./actions";
 
 export interface RequestDetailCardProps {
   request: WorkRequest;
@@ -25,6 +30,7 @@ export interface RequestDetailCardProps {
 
 export function RequestDetailCard({ request, now }: RequestDetailCardProps) {
   const createdAtIso = request.createdAt.toISOString();
+  const targetStatuses = STATUSES.filter((status) => status !== request.status);
 
   return (
     <Card className="gap-0 py-0">
@@ -73,6 +79,26 @@ export function RequestDetailCard({ request, now }: RequestDetailCardProps) {
           {request.details}
         </p>
       </CardContent>
+
+      <CardFooter className="flex-col items-start justify-between gap-3 px-4 py-4 sm:flex-row sm:items-center sm:px-6">
+        <p className="text-xs font-medium text-muted-foreground">
+          Change status
+        </p>
+        <form className="flex flex-wrap items-center gap-2">
+          {targetStatuses.map((status) => (
+            <Button
+              key={status}
+              type="submit"
+              variant="outline"
+              size="sm"
+              data-status-action={status}
+              formAction={setStatus.bind(null, request.id, status)}
+            >
+              Mark as {formatStatusLabel(status)}
+            </Button>
+          ))}
+        </form>
+      </CardFooter>
     </Card>
   );
 }

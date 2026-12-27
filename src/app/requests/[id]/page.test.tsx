@@ -1,17 +1,33 @@
+import { isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
-const { notFoundMock } = vi.hoisted(() => ({
+const { refreshMock, notFoundMock } = vi.hoisted(() => ({
+  refreshMock: vi.fn(),
   notFoundMock: vi.fn((): never => {
     throw new Error("NEXT_HTTP_ERROR_FALLBACK;404");
   }),
 }));
 
+vi.mock("next/cache", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("next/cache")>();
+  return {
+    ...actual,
+    refresh: refreshMock,
+  };
+});
+
 vi.mock("next/navigation", () => ({
   notFound: notFoundMock,
 }));
 
-import { createRequest, type WorkRequest } from "@/lib/requests";
+import {
+  STATUSES,
+  createRequest,
+  getRequest,
+  type RequestStatus,
+  type WorkRequest,
+} from "@/lib/requests";
 
 import RequestDetailPage from "./page";
 import { RequestDetailCard, RequestDetailContent } from "./request-detail";
@@ -20,9 +36,40 @@ const globalForRequests = globalThis as typeof globalThis & {
   __workbotRequests?: WorkRequest[];
 };
 
-describe("RequestDetailPage and RequestDetailContent", () => {
+interface ElementWithProps {
+  children?: ReactNode;
+  formAction?: () => Promise<void>;
+  "data-status-action"?: RequestStatus;
+}
+
+function collectElements(
+  node: ReactNode,
+  predicate: (el: ReactElement<ElementWithProps>) => boolean,
+  found: Array<ReactElement<ElementWithProps>> = [],
+): Array<ReactElement<ElementWithProps>> {
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      collectElements(child, predicate, found);
+    }
+    return found;
+  }
+
+  if (isValidElement<ElementWithProps>(node)) {
+    if (predicate(node)) {
+      found.push(node);
+    }
+    if (node.props.children) {
+      collectElements(node.props.children, predicate, found);
+    }
+  }
+
+  return found;
+}
+
+describe("RequestDetailPage, RequestDetailContent, and RequestDetailCard", () => {
   beforeEach(() => {
     globalForRequests.__workbotRequests = [];
+    refreshMock.mockClear();
     notFoundMock.mockClear();
   });
 
@@ -66,6 +113,76 @@ describe("RequestDetailPage and RequestDetailContent", () => {
     expect(html).toContain("Jun 1, 2026, 14:30 UTC");
   });
 
+  test("renders request details and only non-current STATUSES buttons inside a single shared form", () => {
+    const now = new Date("2026-06-10T12:00:00.000Z");
+
+    for (const currentStatus of STATUSES) {
+      const request: WorkRequest = {
+        id: "11111111-1111-4111-8111-111111111111",
+        title: "Provision staging database",
+        details:
+          "Need a read-replica staging database for upcoming load tests.",
+        team: "engineering",
+        priority: "high",
+        status: currentStatus,
+        createdAt: new Date("2026-06-09T12:00:00.000Z"),
+      };
+
+      const element = RequestDetailCard({ request, now });
+      const html = renderToStaticMarkup(element);
+
+      expect(html).toContain(request.title);
+      expect(html).toContain(request.details);
+      expect(html).toContain("Engineering");
+      expect(html).toContain('data-request-priority="high"');
+      expect(html).toContain(`data-request-status="${currentStatus}"`);
+      expect(html).toContain("Yesterday");
+      expect(html).toContain("Jun 9, 2026, 12:00 UTC");
+
+      const forms = collectElements(element, (el) => el.type === "form");
+      expect(forms).toHaveLength(1);
+
+      const actionButtons = collectElements(
+        forms[0],
+        (el) => typeof el.props["data-status-action"] === "string",
+      );
+      const expectedTargets = STATUSES.filter(
+        (status) => status !== currentStatus,
+      );
+
+      expect(actionButtons).toHaveLength(expectedTargets.length);
+      expect(
+        actionButtons.map((btn) => btn.props["data-status-action"]),
+      ).toEqual(expectedTargets);
+
+      for (const button of actionButtons) {
+        expect(typeof button.props.formAction).toBe("function");
+      }
+    }
+  });
+
+  test("invoking a button formAction updates the stored request status and refreshes", async () => {
+    const created = createRequest({
+      title: "Automate invoice reconciliation",
+      details: "Sync monthly vendor statements into finance ledger nightly.",
+      team: "finance",
+      priority: "medium",
+    });
+
+    const element = RequestDetailCard({ request: created });
+    const forms = collectElements(element, (el) => el.type === "form");
+    const doneButton = collectElements(
+      forms[0],
+      (el) => el.props["data-status-action"] === "done",
+    )[0];
+
+    expect(doneButton).toBeDefined();
+    await doneButton.props.formAction?.();
+
+    expect((await getRequest(created.id))?.status).toBe("done");
+    expect(refreshMock).toHaveBeenCalledTimes(1);
+  });
+
   test("calls notFound() when request id does not exist", async () => {
     await expect(
       RequestDetailContent({
@@ -73,7 +190,15 @@ describe("RequestDetailPage and RequestDetailContent", () => {
       }),
     ).rejects.toThrow("NEXT_HTTP_ERROR_FALLBACK;404");
 
-    expect(notFoundMock).toHaveBeenCalledTimes(1);
+    await expect(
+      RequestDetailContent({
+        params: Promise.resolve({
+          id: "00000000-0000-4000-8000-000000000000",
+        }),
+      }),
+    ).rejects.toThrow("NEXT_HTTP_ERROR_FALLBACK;404");
+
+    expect(notFoundMock).toHaveBeenCalledTimes(2);
   });
 
   test("renders RequestDetailCard across non-default statuses and priorities", () => {
