@@ -11,6 +11,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { track } from "@/lib/analytics";
 import {
   PRIORITY_BADGE_CLASSES,
   STATUS_BADGE_CLASSES,
@@ -116,6 +117,13 @@ export async function RequestDetailContent({
   if (!request) {
     notFound();
   }
+
+  await track("request_viewed", {
+    requestId: request.id,
+    team: request.team,
+    status: request.status,
+    priority: request.priority,
+  });
 
   return <RequestDetailCard request={request} />;
 }

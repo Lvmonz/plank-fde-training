@@ -1,11 +1,12 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
-const { refreshMock, notFoundMock } = vi.hoisted(() => ({
+const { refreshMock, notFoundMock, trackMock } = vi.hoisted(() => ({
   refreshMock: vi.fn(),
   notFoundMock: vi.fn((): never => {
     throw new Error("NEXT_NOT_FOUND");
   }),
+  trackMock: vi.fn(async () => {}),
 }));
 
 vi.mock("next/cache", async (importOriginal) => {
@@ -18,6 +19,10 @@ vi.mock("next/cache", async (importOriginal) => {
 
 vi.mock("next/navigation", () => ({
   notFound: notFoundMock,
+}));
+
+vi.mock("@/lib/analytics", () => ({
+  track: trackMock,
 }));
 
 import { AdminOverviewContent } from "@/app/admin/admin-overview";
@@ -46,6 +51,7 @@ describe("setStatus server action", () => {
     await query("DELETE FROM requests");
     refreshMock.mockClear();
     notFoundMock.mockClear();
+    trackMock.mockClear();
   });
 
   test("validates id and status, updates stored request, and calls refresh()", async () => {
@@ -60,11 +66,23 @@ describe("setStatus server action", () => {
 
     expect((await getRequest(created.id))?.status).toBe("in_progress");
     expect(refreshMock).toHaveBeenCalledTimes(1);
+    expect(trackMock).toHaveBeenNthCalledWith(1, "request_status_changed", {
+      requestId: created.id,
+      team: "engineering",
+      previousStatus: "open",
+      status: "in_progress",
+    });
 
     await setStatus(created.id, "done");
 
     expect((await getRequest(created.id))?.status).toBe("done");
     expect(refreshMock).toHaveBeenCalledTimes(2);
+    expect(trackMock).toHaveBeenNthCalledWith(2, "request_status_changed", {
+      requestId: created.id,
+      team: "engineering",
+      previousStatus: "in_progress",
+      status: "done",
+    });
   });
 
   test("rejects invalid id or invalid status without mutating store or refreshing", async () => {
@@ -82,6 +100,7 @@ describe("setStatus server action", () => {
 
     expect((await getRequest(created.id))?.status).toBe("open");
     expect(refreshMock).not.toHaveBeenCalled();
+    expect(trackMock).not.toHaveBeenCalled();
   });
 
   test("does not refresh when target uuid does not exist in store", async () => {
@@ -89,6 +108,7 @@ describe("setStatus server action", () => {
 
     expect(await listRequests()).toEqual([]);
     expect(refreshMock).not.toHaveBeenCalled();
+    expect(trackMock).not.toHaveBeenCalled();
   });
 
   test("keeps detail page, /requests list, and /admin overview counts synchronized after transitions", async () => {

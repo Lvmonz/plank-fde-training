@@ -2,11 +2,12 @@ import { isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
-const { refreshMock, notFoundMock } = vi.hoisted(() => ({
+const { refreshMock, notFoundMock, trackMock } = vi.hoisted(() => ({
   refreshMock: vi.fn(),
   notFoundMock: vi.fn((): never => {
     throw new Error("NEXT_HTTP_ERROR_FALLBACK;404");
   }),
+  trackMock: vi.fn(async () => {}),
 }));
 
 vi.mock("next/cache", async (importOriginal) => {
@@ -19,6 +20,10 @@ vi.mock("next/cache", async (importOriginal) => {
 
 vi.mock("next/navigation", () => ({
   notFound: notFoundMock,
+}));
+
+vi.mock("@/lib/analytics", () => ({
+  track: trackMock,
 }));
 
 import { query } from "@/lib/db";
@@ -68,6 +73,7 @@ describe("RequestDetailPage, RequestDetailContent, and RequestDetailCard", () =>
     await query("DELETE FROM requests");
     refreshMock.mockClear();
     notFoundMock.mockClear();
+    trackMock.mockClear();
   });
 
   afterEach(() => {
@@ -107,6 +113,13 @@ describe("RequestDetailPage, RequestDetailContent, and RequestDetailCard", () =>
     expect(html).toContain("open");
     expect(html).toContain('dateTime="2026-06-01T14:30:00.000Z"');
     expect(html).toContain("Jun 1, 2026, 14:30 UTC");
+    expect(trackMock).toHaveBeenCalledTimes(1);
+    expect(trackMock).toHaveBeenCalledWith("request_viewed", {
+      requestId: created.id,
+      team: "engineering",
+      status: "open",
+      priority: "high",
+    });
   });
 
   test("renders request details and only non-current STATUSES buttons inside a single shared form", () => {
@@ -195,6 +208,7 @@ describe("RequestDetailPage, RequestDetailContent, and RequestDetailCard", () =>
     ).rejects.toThrow("NEXT_HTTP_ERROR_FALLBACK;404");
 
     expect(notFoundMock).toHaveBeenCalledTimes(2);
+    expect(trackMock).not.toHaveBeenCalled();
   });
 
   test("renders RequestDetailCard across non-default statuses and priorities", () => {

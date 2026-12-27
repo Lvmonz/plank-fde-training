@@ -1,9 +1,11 @@
+import { Suspense } from "react";
 import type { Metadata, ResolvingMetadata } from "next";
 import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 
 import { SiteHeader } from "@/components/site-header";
 import { Button } from "@/components/ui/button";
+import { Track } from "@/lib/analytics";
 
 import { RequestForm } from "./request-form";
 
@@ -49,6 +51,10 @@ export default function NewRequestPage() {
             </p>
           </div>
         </div>
+
+        <Suspense fallback={null}>
+          <Track event="request_form_viewed" />
+        </Suspense>
 
         <RequestForm />
       </main>
