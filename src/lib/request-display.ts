@@ -31,12 +31,22 @@ const DETAIL_DATETIME_FORMATTER = new Intl.DateTimeFormat("en-US", {
   timeZone: "UTC",
 });
 
+export const STATUS_LABELS: Record<RequestStatus, string> = {
+  open: "Open",
+  in_progress: "In Progress",
+  done: "Done",
+};
+
 export function formatTeamLabel(team: Team): string {
   return team.charAt(0).toUpperCase() + team.slice(1);
 }
 
 export function formatDetailedTimestamp(date: Date): string {
   return `${DETAIL_DATETIME_FORMATTER.format(date)} UTC`;
+}
+
+export function formatStatusLabel(status: RequestStatus): string {
+  return STATUS_LABELS[status];
 }
 
 export function formatCreatedAt(date: Date, now: Date = new Date()): string {

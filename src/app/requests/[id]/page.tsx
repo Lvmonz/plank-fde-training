@@ -5,7 +5,12 @@ import { ArrowLeft } from "lucide-react";
 
 import { SiteHeader } from "@/components/site-header";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import {
+  Card,
+  CardContent,
+  CardFooter,
+  CardHeader,
+} from "@/components/ui/card";
 
 import { RequestDetailContent } from "./request-detail";
 
@@ -18,7 +23,7 @@ export async function generateMetadata(
   return {
     title: "Request Details",
     description:
-      "Inspect full workflow request details, ownership, priority, and status in WorkBot.",
+      "Inspect full workflow request details, ownership, priority, and transition status in WorkBot.",
     openGraph: {
       siteName: parentOpenGraph?.siteName ?? "WorkBot",
       type: "website",
@@ -47,6 +52,13 @@ function RequestDetailFallback() {
           <div className="h-4 w-2/3 animate-pulse rounded bg-muted" />
         </div>
       </CardContent>
+      <CardFooter className="justify-between gap-3 px-4 py-4 sm:px-6">
+        <div className="h-4 w-24 animate-pulse rounded bg-muted" />
+        <div className="flex items-center gap-2">
+          <div className="h-7 w-28 animate-pulse rounded-lg bg-muted" />
+          <div className="h-7 w-24 animate-pulse rounded-lg bg-muted" />
+        </div>
+      </CardFooter>
     </Card>
   );
 }
