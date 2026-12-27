@@ -35,7 +35,7 @@ describe("RequestsList and RequestsTable", () => {
   test("renders requests table newest-first with title, team, priority badge, status badge, and created time", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-06-01T10:00:00.000Z"));
-    createRequest({
+    const first = createRequest({
       title: "Update onboarding webhook URL",
       details:
         "Switch the onboarding notification channel to the new Slack webhook.",
@@ -44,7 +44,7 @@ describe("RequestsList and RequestsTable", () => {
     });
 
     vi.setSystemTime(new Date("2026-06-01T12:00:00.000Z"));
-    createRequest({
+    const second = createRequest({
       title: "Provision Redis cache for billing worker",
       details:
         "Deploy a managed Redis cluster for idempotent billing job locking.",
@@ -62,12 +62,14 @@ describe("RequestsList and RequestsTable", () => {
     expect(html).toContain("Status");
     expect(html).toContain("Created");
 
+    expect(html).toContain(`href="/requests/${second.id}"`);
     expect(html).toContain("Provision Redis cache for billing worker");
     expect(html).toContain("Engineering");
     expect(html).toContain("high");
     expect(html).toContain("open");
     expect(html).toContain('dateTime="2026-06-01T12:00:00.000Z"');
 
+    expect(html).toContain(`href="/requests/${first.id}"`);
     expect(html).toContain("Update onboarding webhook URL");
     expect(html).toContain("Operations");
     expect(html).toContain("low");

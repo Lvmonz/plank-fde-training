@@ -81,7 +81,12 @@ export function RequestsTable({ requests, now }: RequestsTableProps) {
                 title={request.title}
                 className="max-w-xs truncate px-4 py-3.5 font-medium text-foreground sm:max-w-sm sm:px-5"
               >
-                {request.title}
+                <Link
+                  href={`/requests/${request.id}`}
+                  className="block truncate underline-offset-4 hover:underline focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
+                >
+                  {request.title}
+                </Link>
               </TableCell>
               <TableCell className="px-4 py-3.5 text-muted-foreground">
                 {formatTeamLabel(request.team)}

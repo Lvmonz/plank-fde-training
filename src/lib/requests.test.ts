@@ -8,6 +8,7 @@ import {
   TEAMS,
   WorkRequestSchema,
   createRequest,
+  getRequest,
   listRequests,
   type CreateRequestInput,
   type WorkRequest,
@@ -182,5 +183,34 @@ describe("work request schemas and store", () => {
     const store = readGlobalStore();
     expect(store).toHaveLength(1);
     expect(store?.[0].id).toBe(created.id);
+  });
+
+  test("gets an existing request by id as a defensive copy and returns null when missing", async () => {
+    const first = createRequest({
+      ...VALID_INPUT,
+      title: "First stored request",
+    });
+    const second = createRequest({
+      ...VALID_INPUT,
+      title: "Second stored request",
+      team: "finance",
+      priority: "low",
+    });
+
+    const found = await getRequest(second.id);
+    expect(found).toEqual(second);
+
+    if (found) {
+      found.title = "Mutated detail title";
+      found.createdAt.setUTCFullYear(2000);
+    }
+
+    const foundAgain = await getRequest(second.id);
+    expect(foundAgain?.title).toBe("Second stored request");
+    expect(foundAgain?.createdAt.getTime()).toBe(second.createdAt.getTime());
+
+    expect(await getRequest(first.id)).toEqual(first);
+    expect(await getRequest("00000000-0000-4000-8000-000000000000")).toBeNull();
+    expect(await getRequest("non-existent-id")).toBeNull();
   });
 });

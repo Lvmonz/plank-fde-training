@@ -78,3 +78,11 @@ export async function listRequests(): Promise<WorkRequest[]> {
     .reverse()
     .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
 }
+
+export async function getRequest(id: string): Promise<WorkRequest | null> {
+  await io();
+
+  const found = getRequestStore().find((request) => request.id === id);
+
+  return found ? cloneRequest(found) : null;
+}

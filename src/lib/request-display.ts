@@ -21,8 +21,22 @@ const FALLBACK_DATE_FORMATTER = new Intl.DateTimeFormat("en-US", {
   timeZone: "UTC",
 });
 
+const DETAIL_DATETIME_FORMATTER = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: false,
+  timeZone: "UTC",
+});
+
 export function formatTeamLabel(team: Team): string {
   return team.charAt(0).toUpperCase() + team.slice(1);
+}
+
+export function formatDetailedTimestamp(date: Date): string {
+  return `${DETAIL_DATETIME_FORMATTER.format(date)} UTC`;
 }
 
 export function formatCreatedAt(date: Date, now: Date = new Date()): string {
