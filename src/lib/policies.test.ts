@@ -1,0 +1,167 @@
+import { access } from "node:fs/promises";
+import path from "node:path";
+import { describe, expect, test } from "vitest";
+import { ZodError } from "zod";
+
+import {
+  POLICY_FILE_PATTERN,
+  POLICY_SLUG_PATTERN,
+  getPolicy,
+  isValidPolicySlug,
+  listPolicies,
+  parsePolicyDocument,
+} from "@/lib/policies";
+import { TEAMS } from "@/lib/requests";
+
+describe("policies knowledge base loader", () => {
+  test("lists at least 8 valid policies and skips uppercase meta docs like CLAUDE.md", async () => {
+    const claudeDocPath = path.resolve(
+      process.cwd(),
+      "content",
+      "policies",
+      "CLAUDE.md",
+    );
+    await expect(access(claudeDocPath)).resolves.toBeUndefined();
+
+    const policies = await listPolicies();
+
+    expect(policies.length).toBeGreaterThanOrEqual(8);
+
+    const slugs = policies.map((policy) => policy.slug);
+    expect(slugs).toContain("expense-reimbursement");
+    expect(slugs).toContain("business-travel");
+    expect(slugs).not.toContain("CLAUDE");
+    expect(slugs).not.toContain("README");
+    expect(slugs).not.toContain("AGENTS");
+
+    for (const policy of policies) {
+      expect(POLICY_SLUG_PATTERN.test(policy.slug)).toBe(true);
+      expect(POLICY_FILE_PATTERN.test(`${policy.slug}.md`)).toBe(true);
+      expect(policy.title.length).toBeGreaterThan(0);
+      expect(policy.summary.length).toBeGreaterThan(0);
+      expect(TEAMS).toContain(policy.team);
+      expect(policy.updatedAt).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    }
+
+    // Sorted by updatedAt descending
+    for (let i = 0; i < policies.length - 1; i += 1) {
+      expect(policies[i].updatedAt >= policies[i + 1].updatedAt).toBe(true);
+    }
+  });
+
+  test("loads a valid policy document with front matter and markdown body", async () => {
+    const policy = await getPolicy("expense-reimbursement");
+
+    expect(policy).not.toBeNull();
+    expect(policy?.slug).toBe("expense-reimbursement");
+    expect(policy?.team).toBe("finance");
+    expect(policy?.title).toBe("Expense Reimbursement Policy");
+    expect(policy?.updatedAt).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(policy?.content).toContain("## Purpose");
+    expect(policy?.content).toMatch(/\|\s*Expense Type\s*\|/);
+  });
+
+  test("blocks path traversal, meta doc names, and invalid slug formats before touching disk", async () => {
+    const maliciousOrInvalidSlugs = [
+      "../package",
+      "../package.json",
+      "../../package.json",
+      "..\\package.json",
+      "%2e%2e%2fpackage.json",
+      "/etc/passwd",
+      "nested/path",
+      "CLAUDE",
+      "CLAUDE.md",
+      "README",
+      "expense-reimbursement.md",
+      "Expense-Reimbursement",
+      "expense_reimbursement",
+      "-leading-hyphen",
+      "trailing-hyphen-",
+      "double--hyphen",
+      "",
+      "   ",
+    ];
+
+    for (const slug of maliciousOrInvalidSlugs) {
+      expect(isValidPolicySlug(slug)).toBe(false);
+      await expect(getPolicy(slug)).resolves.toBeNull();
+    }
+  });
+
+  test("returns null for a well-formed but non-existent policy slug", async () => {
+    expect(isValidPolicySlug("non-existent-policy")).toBe(true);
+    await expect(getPolicy("non-existent-policy")).resolves.toBeNull();
+  });
+
+  test("validates front matter schema strictly in parsePolicyDocument", () => {
+    const validRaw = `---
+title: "  Sample Policy  "
+team: engineering
+summary: "  Short summary of the policy.  "
+updatedAt: "2026-04-01"
+---
+
+## Heading
+
+Body paragraph.
+`;
+
+    const parsed = parsePolicyDocument("sample-policy", validRaw);
+    expect(parsed).toEqual({
+      slug: "sample-policy",
+      title: "Sample Policy",
+      team: "engineering",
+      summary: "Short summary of the policy.",
+      updatedAt: "2026-04-01",
+      content: "## Heading\n\nBody paragraph.",
+    });
+
+    // Missing front matter
+    expect(() =>
+      parsePolicyDocument("sample-policy", "# Just markdown"),
+    ).toThrow(/front matter/i);
+
+    // Invalid team enum
+    expect(() =>
+      parsePolicyDocument(
+        "sample-policy",
+        `---
+title: "Invalid Team"
+team: marketing
+summary: "Invalid team value."
+updatedAt: "2026-04-01"
+---
+Body`,
+      ),
+    ).toThrow(ZodError);
+
+    // Invalid updatedAt date format
+    expect(() =>
+      parsePolicyDocument(
+        "sample-policy",
+        `---
+title: "Bad Date"
+team: finance
+summary: "Bad date format."
+updatedAt: "04/01/2026"
+---
+Body`,
+      ),
+    ).toThrow(ZodError);
+
+    // Blank title
+    expect(() =>
+      parsePolicyDocument(
+        "sample-policy",
+        `---
+title: "   "
+team: operations
+summary: "Blank title."
+updatedAt: "2026-04-01"
+---
+Body`,
+      ),
+    ).toThrow(ZodError);
+  });
+});
