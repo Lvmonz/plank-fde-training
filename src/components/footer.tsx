@@ -15,6 +15,12 @@ export function Footer() {
             Home
           </Link>
           <Link
+            href="/policies"
+            className="transition-colors hover:text-foreground"
+          >
+            Policies
+          </Link>
+          <Link
             href="/admin/settings"
             className="transition-colors hover:text-foreground"
           >

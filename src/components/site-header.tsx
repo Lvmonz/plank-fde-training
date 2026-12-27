@@ -38,6 +38,9 @@ export function SiteHeader({
           <Button asChild variant="ghost" size="sm">
             <Link href="/requests">Requests</Link>
           </Button>
+          <Button asChild variant="ghost" size="sm">
+            <Link href="/policies">Policies</Link>
+          </Button>
           <Button
             asChild
             variant={showAdminBadge ? "secondary" : "ghost"}
