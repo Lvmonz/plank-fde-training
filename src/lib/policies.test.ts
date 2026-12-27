@@ -25,11 +25,12 @@ describe("policies knowledge base loader", () => {
 
     const policies = await listPolicies();
 
-    expect(policies.length).toBeGreaterThanOrEqual(8);
+    expect(policies.length).toBeGreaterThanOrEqual(9);
 
     const slugs = policies.map((policy) => policy.slug);
     expect(slugs).toContain("expense-reimbursement");
     expect(slugs).toContain("business-travel");
+    expect(slugs).toContain("office-visitor-and-access-control");
     expect(slugs).not.toContain("CLAUDE");
     expect(slugs).not.toContain("README");
     expect(slugs).not.toContain("AGENTS");
@@ -49,6 +50,24 @@ describe("policies knowledge base loader", () => {
     }
   });
 
+  test("filters policies by team while preserving updatedAt descending order", async () => {
+    const operationsPolicies = await listPolicies({ team: "operations" });
+
+    expect(operationsPolicies.length).toBeGreaterThanOrEqual(3);
+    expect(
+      operationsPolicies.every((policy) => policy.team === "operations"),
+    ).toBe(true);
+    expect(operationsPolicies.map((policy) => policy.slug)).toContain(
+      "office-visitor-and-access-control",
+    );
+
+    for (let i = 0; i < operationsPolicies.length - 1; i += 1) {
+      expect(
+        operationsPolicies[i].updatedAt >= operationsPolicies[i + 1].updatedAt,
+      ).toBe(true);
+    }
+  });
+
   test("loads a valid policy document with front matter and markdown body", async () => {
     const policy = await getPolicy("expense-reimbursement");
 
@@ -59,6 +78,13 @@ describe("policies knowledge base loader", () => {
     expect(policy?.updatedAt).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     expect(policy?.content).toContain("## Purpose");
     expect(policy?.content).toMatch(/\|\s*Expense Type\s*\|/);
+
+    const visitorPolicy = await getPolicy("office-visitor-and-access-control");
+    expect(visitorPolicy).not.toBeNull();
+    expect(visitorPolicy?.team).toBe("operations");
+    expect(visitorPolicy?.content).toContain("## Scope");
+    expect(visitorPolicy?.content).toContain("## Rules");
+    expect(visitorPolicy?.content).toContain("## Exceptions");
   });
 
   test("blocks path traversal, meta doc names, and invalid slug formats before touching disk", async () => {

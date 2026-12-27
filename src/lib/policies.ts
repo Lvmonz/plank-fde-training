@@ -3,7 +3,7 @@ import path from "node:path";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 
-import { TEAMS } from "@/lib/requests";
+import { TEAMS, type Team } from "@/lib/requests";
 
 export const POLICY_SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 export const POLICY_FILE_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*\.md$/;
@@ -39,6 +39,10 @@ export interface PolicySummary extends PolicyFrontMatter {
 
 export interface Policy extends PolicySummary {
   content: string;
+}
+
+export interface PolicyListFilters {
+  team?: Team;
 }
 
 export function isValidPolicySlug(slug: string): boolean {
@@ -103,7 +107,9 @@ async function readPolicyFile(slug: string): Promise<Policy | null> {
   return parsePolicyDocument(slug, raw);
 }
 
-export async function listPolicies(): Promise<PolicySummary[]> {
+export async function listPolicies(
+  filters?: PolicyListFilters,
+): Promise<PolicySummary[]> {
   "use cache";
 
   const entries = await readdir(POLICIES_DIR, { withFileTypes: true });
@@ -129,7 +135,13 @@ export async function listPolicies(): Promise<PolicySummary[]> {
     }),
   );
 
-  return policies.sort(
+  const teamFilter = filters?.team;
+  const filtered =
+    teamFilter === undefined
+      ? policies
+      : policies.filter((policy) => policy.team === teamFilter);
+
+  return filtered.sort(
     (a, b) =>
       b.updatedAt.localeCompare(a.updatedAt) ||
       a.title.localeCompare(b.title) ||

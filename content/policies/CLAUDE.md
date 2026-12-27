@@ -1,9 +1,6 @@
-# Company Policies Content Rules
+# Company Policies (`content/policies/`)
 
-- Name every policy file in lowercase kebab-case matching `/^[a-z0-9]+(?:-[a-z0-9]+)*\.md$/` (uppercase meta docs such as `CLAUDE.md`, `AGENTS.md`, and `README.md` are skipped automatically).
-- Every policy document must begin with YAML front matter containing all four required fields:
-  - `title`: non-empty policy title
-  - `team`: one of `operations`, `finance`, `support`, or `engineering`
-  - `summary`: concise one-sentence description shown on `/policies`
-  - `updatedAt`: calendar date formatted as `YYYY-MM-DD` (quoted string)
-- Write the policy body in standard GitHub-Flavored Markdown; do not rely on raw HTML.
+- Store one policy per lowercase kebab-case (all-lowercase words joined by hyphens, e.g. `remote-work.md`) file: `content/policies/<slug>.md`.
+- Required YAML front matter fields: `title`, `team` (`operations` | `finance` | `support` | `engineering`), `summary`, `updatedAt` (`YYYY-MM-DD`).
+- Write clear operational rules in Markdown sections (`## Scope`, `## Rules`, `## Exceptions`) without raw HTML.
+- Validate every policy through `src/lib/policies.ts` (`pnpm test`) so broken front matter fails the build immediately.
