@@ -44,9 +44,21 @@ export const WorkRequestSchema = CreateRequestSchema.extend({
   createdAt: z.date(),
 });
 
+export const RequestFiltersSchema = z.object({
+  team: z.enum(TEAMS).optional().catch(undefined),
+  status: z.enum(STATUSES).optional().catch(undefined),
+});
+
 export type CreateRequestInput = z.infer<typeof CreateRequestSchema>;
 export type UpdateRequestInput = z.infer<typeof UpdateRequestSchema>;
 export type WorkRequest = z.infer<typeof WorkRequestSchema>;
+export type RequestListFilters = z.infer<typeof RequestFiltersSchema>;
+
+export function parseRequestFilters(
+  input?: Record<string, string | string[] | undefined>,
+): RequestListFilters {
+  return RequestFiltersSchema.parse(input ?? {});
+}
 
 const globalForRequests = globalThis as typeof globalThis & {
   __workbotRequests?: WorkRequest[];
@@ -77,10 +89,20 @@ export function createRequest(input: CreateRequestInput): WorkRequest {
   return cloneRequest(record);
 }
 
-export async function listRequests(): Promise<WorkRequest[]> {
+export async function listRequests(
+  filters?: RequestListFilters,
+): Promise<WorkRequest[]> {
   await io();
 
+  const team = filters?.team;
+  const status = filters?.status;
+
   return getRequestStore()
+    .filter(
+      (request) =>
+        (team === undefined || request.team === team) &&
+        (status === undefined || request.status === status),
+    )
     .map(cloneRequest)
     .reverse()
     .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
