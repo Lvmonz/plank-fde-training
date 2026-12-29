@@ -19,6 +19,8 @@ describe("AdminLayout and admin navigation", () => {
     expect(html).toContain("Administration");
     expect(html).toContain("Overview");
     expect(html).toContain('href="/admin"');
+    expect(html).toContain("Assistant");
+    expect(html).toContain('href="/admin/assistant"');
     expect(html).toContain("Settings");
     expect(html).toContain('href="/admin/settings"');
     expect(html).toContain("Back to WorkBot");
@@ -29,6 +31,10 @@ describe("AdminLayout and admin navigation", () => {
 
   test("marks only the matching admin navigation link as active", () => {
     expect(isAdminNavItemActive("/admin", "/admin")).toBe(true);
+    expect(isAdminNavItemActive("/admin/assistant", "/admin")).toBe(false);
+    expect(isAdminNavItemActive("/admin/assistant", "/admin/assistant")).toBe(
+      true,
+    );
     expect(isAdminNavItemActive("/admin/settings", "/admin")).toBe(false);
     expect(isAdminNavItemActive("/admin/settings", "/admin/settings")).toBe(
       true,
@@ -42,6 +48,22 @@ describe("AdminLayout and admin navigation", () => {
       /<a[^>]*aria-current="page"[^>]*href="\/admin"/,
     );
     expect(overviewHtml).not.toMatch(
+      /<a[^>]*aria-current="page"[^>]*href="\/admin\/assistant"/,
+    );
+    expect(overviewHtml).not.toMatch(
+      /<a[^>]*aria-current="page"[^>]*href="\/admin\/settings"/,
+    );
+
+    const assistantHtml = renderToStaticMarkup(
+      <AdminNavList activePathname="/admin/assistant" />,
+    );
+    expect(assistantHtml).toMatch(
+      /<a[^>]*aria-current="page"[^>]*href="\/admin\/assistant"/,
+    );
+    expect(assistantHtml).not.toMatch(
+      /<a[^>]*aria-current="page"[^>]*href="\/admin"/,
+    );
+    expect(assistantHtml).not.toMatch(
       /<a[^>]*aria-current="page"[^>]*href="\/admin\/settings"/,
     );
 
@@ -53,6 +75,9 @@ describe("AdminLayout and admin navigation", () => {
     );
     expect(settingsHtml).not.toMatch(
       /<a[^>]*aria-current="page"[^>]*href="\/admin"/,
+    );
+    expect(settingsHtml).not.toMatch(
+      /<a[^>]*aria-current="page"[^>]*href="\/admin\/assistant"/,
     );
   });
 });
@@ -67,10 +92,11 @@ describe("AdminSettingsPage and legacy route cleanup", () => {
     expect(html).toContain("Commit");
   });
 
-  test("Home and Footer link to /admin/settings instead of legacy /settings", () => {
+  test("Home links to /chat and /admin/settings instead of legacy /settings", () => {
     const homeHtml = renderToStaticMarkup(<Home />);
     const footerHtml = renderToStaticMarkup(<Footer />);
 
+    expect(homeHtml).toContain('href="/chat"');
     expect(homeHtml).toContain('href="/admin/settings"');
     expect(homeHtml).not.toContain('href="/settings"');
 

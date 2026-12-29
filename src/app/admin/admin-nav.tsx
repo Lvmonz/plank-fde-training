@@ -2,12 +2,13 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { LayoutGrid, Settings } from "lucide-react";
+import { Bot, LayoutGrid, Settings } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 
 export const ADMIN_NAV_ITEMS = [
   { href: "/admin", label: "Overview", icon: "overview" },
+  { href: "/admin/assistant", label: "Assistant", icon: "assistant" },
   { href: "/admin/settings", label: "Settings", icon: "settings" },
 ] as const;
 
@@ -17,6 +18,8 @@ function renderNavIcon(icon: AdminNavIcon) {
   switch (icon) {
     case "overview":
       return <LayoutGrid aria-hidden="true" className="size-4 shrink-0" />;
+    case "assistant":
+      return <Bot aria-hidden="true" className="size-4 shrink-0" />;
     case "settings":
       return <Settings aria-hidden="true" className="size-4 shrink-0" />;
   }
