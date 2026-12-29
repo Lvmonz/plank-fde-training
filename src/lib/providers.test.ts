@@ -1,11 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 
 import {
   getConfig,
   normalizeAnthropicBaseUrl,
   normalizeOpenaiBaseUrl,
 } from "@/lib/config";
-import { anthropic, openai } from "@/lib/providers";
+import {
+  anthropic,
+  MAX_TOOL_ROUNDS,
+  openai,
+  runTool,
+  type ToolCallRecord,
+} from "@/lib/providers";
+import { tool } from "@/lib/tools";
 
 interface CapturedRequest {
   url: string;
@@ -32,7 +40,15 @@ function createFakeFetch(events: string[]): {
   fetch: typeof globalThis.fetch;
   captured: CapturedRequest[];
 } {
+  return createSequenceFetch([events]);
+}
+
+function createSequenceFetch(rounds: string[][]): {
+  fetch: typeof globalThis.fetch;
+  captured: CapturedRequest[];
+} {
   const captured: CapturedRequest[] = [];
+  const queue = [...rounds];
 
   const fakeFetch: typeof globalThis.fetch = async (input, init) => {
     const url =
@@ -49,7 +65,14 @@ function createFakeFetch(events: string[]): {
       body: JSON.parse(rawBody) as Record<string, unknown>,
     });
 
-    return makeSseResponse(events);
+    const nextEvents = queue.shift();
+    if (!nextEvents) {
+      throw new Error(
+        `Unexpected request #${captured.length}: no scripted SSE round remaining`,
+      );
+    }
+
+    return makeSseResponse(nextEvents);
   };
 
   return { fetch: fakeFetch, captured };
@@ -659,6 +682,843 @@ describe("providers", () => {
         top_p: 0.8,
         stop: ["STOP"],
       });
+    });
+  });
+
+  describe("shared runTool() executor", () => {
+    const addTool = tool({
+      name: "add",
+      description: "Add two numbers.",
+      inputSchema: z.object({
+        a: z.number(),
+        b: z.number(),
+      }),
+      run({ a, b }) {
+        return String(a + b);
+      },
+    });
+
+    const boomTool = tool({
+      name: "boom",
+      description: "Always throws.",
+      inputSchema: z.object({
+        reason: z.string(),
+      }),
+      run({ reason }) {
+        throw new Error(reason);
+      },
+    });
+
+    it("returns structured error records instead of throwing for unknown tools, bad JSON, invalid schema, and runtime errors", async () => {
+      const tools = [addTool, boomTool];
+
+      const unknown = await runTool(tools, "missing_tool", { x: 1 });
+      expect(unknown).toMatchObject({
+        name: "missing_tool",
+        isError: true,
+      });
+      expect(unknown.result).toContain('Unknown tool "missing_tool"');
+
+      const badJson = await runTool(tools, "add", "{not-json");
+      expect(badJson).toMatchObject({ name: "add", isError: true });
+      expect(badJson.result).toContain("Invalid JSON arguments");
+
+      const invalidInput = await runTool(tools, "add", '{"a":"nope","b":2}');
+      expect(invalidInput).toMatchObject({ name: "add", isError: true });
+      expect(invalidInput.result).toContain("Invalid input");
+
+      const runtimeErr = await runTool(tools, "boom", { reason: "disk full" });
+      expect(runtimeErr).toMatchObject({
+        name: "boom",
+        input: { reason: "disk full" },
+        isError: true,
+      });
+      expect(runtimeErr.result).toContain("disk full");
+
+      const ok = await runTool(tools, "add", '{"a":19,"b":23}');
+      expect(ok).toEqual({
+        name: "add",
+        input: { a: 19, b: 23 },
+        result: "42",
+        isError: false,
+      });
+    });
+  });
+
+  describe("tool loop — Anthropic Messages API", () => {
+    it("runs parallel tool calls, preserves order and is_error in a single user message, and sums multi-round usage", async () => {
+      const executionOrder: string[] = [];
+      const slowCalc = tool({
+        name: "slow_calc",
+        description: "Compute asynchronously.",
+        inputSchema: z.object({ value: z.number() }),
+        async run({ value }) {
+          await new Promise((resolve) => setTimeout(resolve, 25));
+          executionOrder.push("slow_calc");
+          return String(value * 2);
+        },
+      });
+      const failingTool = tool({
+        name: "fail_fast",
+        description: "Fails fast.",
+        inputSchema: z.object({ tag: z.string() }),
+        async run({ tag }) {
+          executionOrder.push("fail_fast");
+          throw new Error(`boom:${tag}`);
+        },
+      });
+
+      const round1 = [
+        sse("message_start", {
+          type: "message_start",
+          message: {
+            id: "msg_r1",
+            type: "message",
+            role: "assistant",
+            model: "claude-sonnet-5-5",
+            content: [],
+            stop_reason: null,
+            stop_sequence: null,
+            usage: { input_tokens: 150, output_tokens: 1 },
+          },
+        }),
+        sse("content_block_start", {
+          type: "content_block_start",
+          index: 0,
+          content_block: {
+            type: "tool_use",
+            id: "toolu_1",
+            name: "slow_calc",
+            input: {},
+          },
+        }),
+        sse("content_block_delta", {
+          type: "content_block_delta",
+          index: 0,
+          delta: { type: "input_json_delta", partial_json: '{"value":' },
+        }),
+        sse("content_block_delta", {
+          type: "content_block_delta",
+          index: 0,
+          delta: { type: "input_json_delta", partial_json: "21}" },
+        }),
+        sse("content_block_stop", { type: "content_block_stop", index: 0 }),
+        sse("content_block_start", {
+          type: "content_block_start",
+          index: 1,
+          content_block: {
+            type: "tool_use",
+            id: "toolu_2",
+            name: "fail_fast",
+            input: {},
+          },
+        }),
+        sse("content_block_delta", {
+          type: "content_block_delta",
+          index: 1,
+          delta: { type: "input_json_delta", partial_json: '{"tag":"x"}' },
+        }),
+        sse("content_block_stop", { type: "content_block_stop", index: 1 }),
+        sse("message_delta", {
+          type: "message_delta",
+          delta: { stop_reason: "tool_use", stop_sequence: null },
+          usage: { output_tokens: 40 },
+        }),
+        sse("message_stop", { type: "message_stop" }),
+      ];
+
+      const round2 = [
+        sse("message_start", {
+          type: "message_start",
+          message: {
+            id: "msg_r2",
+            type: "message",
+            role: "assistant",
+            model: "claude-sonnet-5-5",
+            content: [],
+            stop_reason: null,
+            stop_sequence: null,
+            usage: { input_tokens: 240, output_tokens: 1 },
+          },
+        }),
+        sse("content_block_start", {
+          type: "content_block_start",
+          index: 0,
+          content_block: { type: "text", text: "" },
+        }),
+        sse("content_block_delta", {
+          type: "content_block_delta",
+          index: 0,
+          delta: { type: "text_delta", text: "Result is 42." },
+        }),
+        sse("content_block_stop", { type: "content_block_stop", index: 0 }),
+        sse("message_delta", {
+          type: "message_delta",
+          delta: { stop_reason: "end_turn", stop_sequence: null },
+          usage: { output_tokens: 12 },
+        }),
+        sse("message_stop", { type: "message_stop" }),
+      ];
+
+      const { fetch, captured } = createSequenceFetch([round1, round2]);
+      const provider = anthropic({ apiKey: "sk-ant-test", fetch });
+
+      const chunks: string[] = [];
+      const seenTools: ToolCallRecord[] = [];
+      const usage = await provider.stream(
+        {
+          model: "claude-sonnet-5-5",
+          system: "Use tools.",
+          messages: [
+            { role: "user", content: "Double 21 and check fail_fast" },
+          ],
+          tools: [slowCalc, failingTool],
+        },
+        {
+          text: (delta) => chunks.push(delta),
+          tool: (call) => seenTools.push(call),
+        },
+      );
+
+      expect(chunks).toEqual(["Result is 42."]);
+      expect(usage).toEqual({ inputTokens: 390, outputTokens: 52 });
+      // Parallel execution lets fail_fast finish before slow_calc
+      expect(executionOrder).toEqual(["fail_fast", "slow_calc"]);
+      // Reported tool records preserve tool_use request order
+      expect(seenTools).toEqual([
+        {
+          name: "slow_calc",
+          input: { value: 21 },
+          result: "42",
+          isError: false,
+        },
+        {
+          name: "fail_fast",
+          input: { tag: "x" },
+          result: 'Error: Tool "fail_fast" failed: boom:x',
+          isError: true,
+        },
+      ]);
+
+      expect(captured).toHaveLength(2);
+      expect(captured[0].body.tools).toEqual([
+        {
+          name: "slow_calc",
+          description: "Compute asynchronously.",
+          input_schema: {
+            type: "object",
+            properties: { value: { type: "number" } },
+            required: ["value"],
+            additionalProperties: false,
+          },
+          eager_input_streaming: true,
+        },
+        {
+          name: "fail_fast",
+          description: "Fails fast.",
+          input_schema: {
+            type: "object",
+            properties: { tag: { type: "string" } },
+            required: ["tag"],
+            additionalProperties: false,
+          },
+          eager_input_streaming: true,
+        },
+      ]);
+
+      const round2Messages = captured[1].body.messages as Array<{
+        role: string;
+        content: unknown;
+      }>;
+      expect(round2Messages).toHaveLength(3);
+      expect(round2Messages[1].role).toBe("assistant");
+      expect(round2Messages[1].content).toEqual([
+        {
+          type: "tool_use",
+          id: "toolu_1",
+          name: "slow_calc",
+          input: { value: 21 },
+        },
+        {
+          type: "tool_use",
+          id: "toolu_2",
+          name: "fail_fast",
+          input: { tag: "x" },
+        },
+      ]);
+      expect(round2Messages[2]).toEqual({
+        role: "user",
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: "toolu_1",
+            content: "42",
+          },
+          {
+            type: "tool_result",
+            tool_use_id: "toolu_2",
+            content: 'Error: Tool "fail_fast" failed: boom:x',
+            is_error: true,
+          },
+        ],
+      });
+    });
+
+    it("never executes truncated tool_use blocks when stop_reason is max_tokens", async () => {
+      const runSpy = vi.fn(() => "should-not-run");
+      const calcTool = tool({
+        name: "calculator",
+        description: "Evaluate arithmetic.",
+        inputSchema: z.object({ expression: z.string() }),
+        run: runSpy,
+      });
+
+      const truncatedRound = [
+        sse("message_start", {
+          type: "message_start",
+          message: {
+            id: "msg_trunc",
+            type: "message",
+            role: "assistant",
+            model: "claude-sonnet-5-5",
+            content: [],
+            stop_reason: null,
+            stop_sequence: null,
+            usage: { input_tokens: 90, output_tokens: 1 },
+          },
+        }),
+        sse("content_block_start", {
+          type: "content_block_start",
+          index: 0,
+          content_block: {
+            type: "tool_use",
+            id: "toolu_trunc",
+            name: "calculator",
+            input: {},
+          },
+        }),
+        sse("content_block_delta", {
+          type: "content_block_delta",
+          index: 0,
+          delta: {
+            type: "input_json_delta",
+            partial_json: '{"expression": "1234 * 56',
+          },
+        }),
+        sse("content_block_stop", { type: "content_block_stop", index: 0 }),
+        sse("message_delta", {
+          type: "message_delta",
+          delta: { stop_reason: "max_tokens", stop_sequence: null },
+          usage: { output_tokens: 16 },
+        }),
+        sse("message_stop", { type: "message_stop" }),
+      ];
+
+      const { fetch, captured } = createSequenceFetch([truncatedRound]);
+      const provider = anthropic({ apiKey: "sk-ant-test", fetch });
+      const onTool = vi.fn();
+
+      const usage = await provider.stream(
+        {
+          model: "claude-sonnet-5-5",
+          system: "sys",
+          messages: [{ role: "user", content: "Calculate" }],
+          tools: [calcTool],
+          maxTokens: 16,
+        },
+        { tool: onTool },
+      );
+
+      expect(runSpy).not.toHaveBeenCalled();
+      expect(onTool).not.toHaveBeenCalled();
+      expect(captured).toHaveLength(1);
+      expect(usage).toEqual({ inputTokens: 90, outputTokens: 16 });
+    });
+
+    it("stops after MAX_TOOL_ROUNDS when the model keeps requesting tools", async () => {
+      const runSpy = vi.fn(() => "next");
+      const pingTool = tool({
+        name: "ping",
+        description: "Ping.",
+        inputSchema: z.object({ step: z.number() }),
+        run: runSpy,
+      });
+
+      const makeToolRound = (idx: number) => [
+        sse("message_start", {
+          type: "message_start",
+          message: {
+            id: `msg_${idx}`,
+            type: "message",
+            role: "assistant",
+            model: "claude-sonnet-5-5",
+            content: [],
+            stop_reason: null,
+            stop_sequence: null,
+            usage: { input_tokens: 10, output_tokens: 1 },
+          },
+        }),
+        sse("content_block_start", {
+          type: "content_block_start",
+          index: 0,
+          content_block: {
+            type: "tool_use",
+            id: `toolu_${idx}`,
+            name: "ping",
+            input: {},
+          },
+        }),
+        sse("content_block_delta", {
+          type: "content_block_delta",
+          index: 0,
+          delta: {
+            type: "input_json_delta",
+            partial_json: JSON.stringify({ step: idx }),
+          },
+        }),
+        sse("content_block_stop", { type: "content_block_stop", index: 0 }),
+        sse("message_delta", {
+          type: "message_delta",
+          delta: { stop_reason: "tool_use", stop_sequence: null },
+          usage: { output_tokens: 5 },
+        }),
+        sse("message_stop", { type: "message_stop" }),
+      ];
+
+      const rounds = Array.from({ length: MAX_TOOL_ROUNDS }, (_, i) =>
+        makeToolRound(i),
+      );
+      const { fetch, captured } = createSequenceFetch(rounds);
+      const provider = anthropic({ apiKey: "sk-ant-test", fetch });
+
+      const usage = await provider.stream(
+        {
+          model: "claude-sonnet-5-5",
+          system: "sys",
+          messages: [{ role: "user", content: "loop" }],
+          tools: [pingTool],
+        },
+        () => {},
+      );
+
+      expect(captured).toHaveLength(MAX_TOOL_ROUNDS);
+      expect(runSpy).toHaveBeenCalledTimes(MAX_TOOL_ROUNDS - 1);
+      expect(usage).toEqual({
+        inputTokens: 10 * MAX_TOOL_ROUNDS,
+        outputTokens: 5 * MAX_TOOL_ROUNDS,
+      });
+    });
+  });
+
+  describe("tool loop — OpenAI Responses API", () => {
+    it("sets strict: true, preserves reasoning + function_call items, validates inputs with Zod, and appends function_call_output", async () => {
+      const calcTool = tool({
+        name: "calculator",
+        description: "Compute arithmetic.",
+        inputSchema: z.object({ expression: z.string().min(1) }),
+        run({ expression }) {
+          return expression === "6 * 7" ? "42" : "0";
+        },
+      });
+
+      const reasoningItem = {
+        id: "rs_1",
+        type: "reasoning",
+        summary: [{ type: "summary_text", text: "Need to multiply 6 and 7." }],
+      };
+      const validCallItem = {
+        id: "fc_1",
+        type: "function_call",
+        call_id: "call_1",
+        name: "calculator",
+        arguments: '{"expression":"6 * 7"}',
+        status: "completed",
+      };
+      const invalidCallItem = {
+        id: "fc_2",
+        type: "function_call",
+        call_id: "call_2",
+        name: "calculator",
+        arguments: '{"expression":""}',
+        status: "completed",
+      };
+
+      const round1 = [
+        sse("response.completed", {
+          type: "response.completed",
+          response: {
+            id: "resp_r1",
+            status: "completed",
+            output: [reasoningItem, validCallItem, invalidCallItem],
+            usage: { input_tokens: 110, output_tokens: 35 },
+          },
+        }),
+      ];
+
+      const round2 = [
+        sse("response.output_text.delta", {
+          type: "response.output_text.delta",
+          delta: "6 * 7 = 42.",
+        }),
+        sse("response.completed", {
+          type: "response.completed",
+          response: {
+            id: "resp_r2",
+            status: "completed",
+            output: [],
+            usage: { input_tokens: 180, output_tokens: 15 },
+          },
+        }),
+      ];
+
+      const { fetch, captured } = createSequenceFetch([round1, round2]);
+      const provider = openai({ apiKey: "sk-oai-test", fetch });
+
+      const chunks: string[] = [];
+      const seenTools: ToolCallRecord[] = [];
+      const usage = await provider.stream(
+        {
+          model: "gpt-5.4",
+          system: "Use tools.",
+          messages: [{ role: "user", content: "What is 6 * 7?" }],
+          tools: [calcTool],
+        },
+        {
+          text: (delta) => chunks.push(delta),
+          tool: (call) => seenTools.push(call),
+        },
+      );
+
+      expect(chunks).toEqual(["6 * 7 = 42."]);
+      expect(usage).toEqual({ inputTokens: 290, outputTokens: 50 });
+      expect(seenTools).toHaveLength(2);
+      expect(seenTools[0]).toEqual({
+        name: "calculator",
+        input: { expression: "6 * 7" },
+        result: "42",
+        isError: false,
+      });
+      expect(seenTools[1]).toMatchObject({
+        name: "calculator",
+        isError: true,
+      });
+      expect(seenTools[1].result).toContain("Invalid input");
+
+      expect(captured).toHaveLength(2);
+      expect(captured[0].body.tools).toEqual([
+        {
+          type: "function",
+          name: "calculator",
+          description: "Compute arithmetic.",
+          parameters: {
+            type: "object",
+            properties: {
+              expression: { type: "string", minLength: 1 },
+            },
+            required: ["expression"],
+            additionalProperties: false,
+          },
+          strict: true,
+        },
+      ]);
+
+      expect(captured[1].body.input).toEqual([
+        { role: "user", content: "What is 6 * 7?" },
+        reasoningItem,
+        validCallItem,
+        invalidCallItem,
+        {
+          type: "function_call_output",
+          call_id: "call_1",
+          output: "42",
+        },
+        {
+          type: "function_call_output",
+          call_id: "call_2",
+          output: seenTools[1].result,
+        },
+      ]);
+    });
+
+    it("never executes function_call items when response finishes as response.incomplete", async () => {
+      const runSpy = vi.fn(() => "should-not-run");
+      const calcTool = tool({
+        name: "calculator",
+        description: "Compute arithmetic.",
+        inputSchema: z.object({ expression: z.string() }),
+        run: runSpy,
+      });
+
+      const incompleteRound = [
+        sse("response.incomplete", {
+          type: "response.incomplete",
+          response: {
+            id: "resp_inc",
+            status: "incomplete",
+            output: [
+              {
+                id: "fc_trunc",
+                type: "function_call",
+                call_id: "call_trunc",
+                name: "calculator",
+                arguments: '{"expression":"1234 *',
+                status: "incomplete",
+              },
+            ],
+            usage: { input_tokens: 75, output_tokens: 20 },
+          },
+        }),
+      ];
+
+      const { fetch, captured } = createSequenceFetch([incompleteRound]);
+      const provider = openai({ apiKey: "sk-oai-test", fetch });
+      const onTool = vi.fn();
+
+      const usage = await provider.stream(
+        {
+          model: "gpt-5.4",
+          system: "sys",
+          messages: [{ role: "user", content: "Calc" }],
+          tools: [calcTool],
+          maxTokens: 20,
+        },
+        { tool: onTool },
+      );
+
+      expect(runSpy).not.toHaveBeenCalled();
+      expect(onTool).not.toHaveBeenCalled();
+      expect(captured).toHaveLength(1);
+      expect(usage).toEqual({ inputTokens: 75, outputTokens: 20 });
+    });
+  });
+
+  describe("tool loop — Google Gemini direct endpoint", () => {
+    it("aggregates streamed tool_calls by index, preserves extra_content thought_signature, handles stop finish_reason, and returns tool messages", async () => {
+      const calcTool = tool({
+        name: "calculator",
+        description: "Evaluate arithmetic.",
+        inputSchema: z.object({ expression: z.string() }),
+        run({ expression }) {
+          return expression === "1234 * 5678" ? "7006652" : "0";
+        },
+      });
+
+      const extraContent = {
+        google: {
+          thought_signature: "sig_gemini_thought_token_001",
+        },
+      };
+
+      const round1 = [
+        sse(null, {
+          id: "chatcmpl-r1",
+          object: "chat.completion.chunk",
+          choices: [
+            {
+              index: 0,
+              delta: {
+                role: "assistant",
+                tool_calls: [
+                  {
+                    index: 0,
+                    id: "call_gem_1",
+                    type: "function",
+                    function: {
+                      name: "calculator",
+                      arguments: '{"expression":',
+                    },
+                    extra_content: extraContent,
+                  },
+                ],
+              },
+              finish_reason: null,
+            },
+          ],
+        }),
+        sse(null, {
+          id: "chatcmpl-r1",
+          object: "chat.completion.chunk",
+          choices: [
+            {
+              index: 0,
+              delta: {
+                tool_calls: [
+                  {
+                    index: 0,
+                    function: {
+                      arguments: '"1234 * 5678"}',
+                    },
+                  },
+                ],
+              },
+              finish_reason: "stop",
+            },
+          ],
+        }),
+        sse(null, {
+          id: "chatcmpl-r1",
+          object: "chat.completion.chunk",
+          choices: [],
+          usage: {
+            prompt_tokens: 100,
+            completion_tokens: 30,
+            total_tokens: 130,
+          },
+        }),
+        sse(null, "[DONE]"),
+      ];
+
+      const round2 = [
+        sse(null, {
+          id: "chatcmpl-r2",
+          object: "chat.completion.chunk",
+          choices: [
+            {
+              index: 0,
+              delta: { content: "7,006,652" },
+              finish_reason: "stop",
+            },
+          ],
+        }),
+        sse(null, {
+          id: "chatcmpl-r2",
+          object: "chat.completion.chunk",
+          choices: [],
+          usage: {
+            prompt_tokens: 140,
+            completion_tokens: 10,
+            total_tokens: 150,
+          },
+        }),
+        sse(null, "[DONE]"),
+      ];
+
+      const { fetch, captured } = createSequenceFetch([round1, round2]);
+      const provider = openai({
+        apiKey: "gemini-key",
+        baseURL: "https://generativelanguage.googleapis.com/v1beta/openai",
+        fetch,
+      });
+
+      const chunks: string[] = [];
+      const seenTools: ToolCallRecord[] = [];
+      const usage = await provider.stream(
+        {
+          model: "gemini-helium",
+          system: "Use calculator.",
+          messages: [{ role: "user", content: "What is 1234 * 5678?" }],
+          tools: [calcTool],
+        },
+        {
+          text: (delta) => chunks.push(delta),
+          tool: (call) => seenTools.push(call),
+        },
+      );
+
+      expect(chunks).toEqual(["7,006,652"]);
+      expect(usage).toEqual({ inputTokens: 240, outputTokens: 40 });
+      expect(seenTools).toEqual([
+        {
+          name: "calculator",
+          input: { expression: "1234 * 5678" },
+          result: "7006652",
+          isError: false,
+        },
+      ]);
+
+      expect(captured).toHaveLength(2);
+      expect(captured[1].body.messages).toEqual([
+        { role: "system", content: "Use calculator." },
+        { role: "user", content: "What is 1234 * 5678?" },
+        {
+          role: "assistant",
+          content: null,
+          tool_calls: [
+            {
+              id: "call_gem_1",
+              type: "function",
+              function: {
+                name: "calculator",
+                arguments: '{"expression":"1234 * 5678"}',
+              },
+              extra_content: extraContent,
+            },
+          ],
+        },
+        {
+          role: "tool",
+          tool_call_id: "call_gem_1",
+          content: "7006652",
+        },
+      ]);
+    });
+
+    it("never executes tool_calls on Gemini direct endpoint when finish_reason is length", async () => {
+      const runSpy = vi.fn(() => "should-not-run");
+      const calcTool = tool({
+        name: "calculator",
+        description: "Evaluate arithmetic.",
+        inputSchema: z.object({ expression: z.string() }),
+        run: runSpy,
+      });
+
+      const truncatedRound = [
+        sse(null, {
+          id: "chatcmpl-trunc",
+          object: "chat.completion.chunk",
+          choices: [
+            {
+              index: 0,
+              delta: {
+                role: "assistant",
+                tool_calls: [
+                  {
+                    index: 0,
+                    id: "call_gem_trunc",
+                    type: "function",
+                    function: {
+                      name: "calculator",
+                      arguments: '{"expression":"1234 *',
+                    },
+                  },
+                ],
+              },
+              finish_reason: "length",
+            },
+          ],
+        }),
+        sse(null, {
+          id: "chatcmpl-trunc",
+          object: "chat.completion.chunk",
+          choices: [],
+          usage: { prompt_tokens: 60, completion_tokens: 15, total_tokens: 75 },
+        }),
+        sse(null, "[DONE]"),
+      ];
+
+      const { fetch, captured } = createSequenceFetch([truncatedRound]);
+      const provider = openai({
+        apiKey: "gemini-key",
+        baseURL: "https://generativelanguage.googleapis.com/v1beta/openai/",
+        fetch,
+      });
+      const onTool = vi.fn();
+
+      const usage = await provider.stream(
+        {
+          model: "gemini-helium",
+          system: "sys",
+          messages: [{ role: "user", content: "Calc" }],
+          tools: [calcTool],
+          maxTokens: 15,
+        },
+        { tool: onTool },
+      );
+
+      expect(runSpy).not.toHaveBeenCalled();
+      expect(onTool).not.toHaveBeenCalled();
+      expect(captured).toHaveLength(1);
+      expect(usage).toEqual({ inputTokens: 60, outputTokens: 15 });
     });
   });
 });

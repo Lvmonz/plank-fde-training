@@ -1,18 +1,20 @@
 import { PassThrough } from "node:stream";
 import { describe, expect, it } from "vitest";
 
-import { parseChatArgs, runChat } from "./chat";
+import { formatToolCallEcho, parseChatArgs, runChat } from "./chat";
 import type {
   Completion,
   Model,
   Provider,
   ProviderName,
+  ToolCallRecord,
   Usage,
 } from "../src/lib/providers";
 import { WORKBOT_SYSTEM_PROMPT } from "../src/lib/system-prompt";
 
 interface ScriptedTurn {
   readonly chunks?: readonly string[];
+  readonly toolCalls?: readonly ToolCallRecord[];
   readonly usage?: Usage;
   readonly delayMs?: number;
   readonly error?: Error;
@@ -32,7 +34,7 @@ function createScriptedProvider(options: {
     name: options.name,
     models: options.models,
     resolveModel: options.resolveModel,
-    async stream(completion, onText) {
+    async stream(completion, events) {
       const turnIndex = calls.length + 1;
       orderLog.push(`start:${turnIndex}`);
       calls.push({
@@ -49,8 +51,15 @@ function createScriptedProvider(options: {
         await new Promise((resolve) => setTimeout(resolve, next.delayMs));
       }
 
+      const onText = typeof events === "function" ? events : events.text;
+      const onTool = typeof events === "function" ? undefined : events.tool;
+
+      for (const call of next.toolCalls ?? []) {
+        onTool?.(call);
+      }
+
       for (const chunk of next.chunks ?? []) {
-        onText(chunk);
+        onText?.(chunk);
       }
 
       if (next.error) {
@@ -304,5 +313,49 @@ describe("runChat", () => {
 
     expect(getStdout()).toContain("> ");
     expect(getStdout()).toContain("Hello!\n");
+  });
+
+  it("echoes tool calls in dim ANSI style with tool name and input arguments", async () => {
+    const toolCall: ToolCallRecord = {
+      name: "calculator",
+      input: { expression: "1234 * 5678" },
+      result: "7006652",
+      isError: false,
+    };
+    const ant = createScriptedProvider({
+      name: "anthropic",
+      models: [{ id: "claude-sonnet-5-5", price: { input: 2, output: 10 } }],
+      turns: [
+        {
+          toolCalls: [toolCall],
+          chunks: ["The product is 7,006,652."],
+          usage: { inputTokens: 120, outputTokens: 25 },
+        },
+      ],
+    });
+    const oai = createScriptedProvider({
+      name: "openai",
+      models: [{ id: "gpt-5.4", price: { input: 2.5, output: 15 } }],
+    });
+
+    const { io, getStdout, getStderr } = createMemoryIo(
+      ["What is 1234 * 5678?"],
+      false,
+    );
+
+    await runChat({
+      argv: [],
+      providers: { anthropic: ant.provider, openai: oai.provider },
+      io,
+    });
+
+    expect(getStderr()).toBe("");
+    expect(getStdout()).toContain(
+      `\x1b[2m[tool] calculator({"expression":"1234 * 5678"})\x1b[0m\n`,
+    );
+    expect(getStdout()).toContain("The product is 7,006,652.\n");
+    expect(formatToolCallEcho(toolCall)).toBe(
+      '\x1b[2m[tool] calculator({"expression":"1234 * 5678"})\x1b[0m',
+    );
   });
 });

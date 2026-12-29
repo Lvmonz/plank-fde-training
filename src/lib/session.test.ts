@@ -5,6 +5,7 @@ import type {
   Model,
   Provider,
   ProviderName,
+  ToolCallRecord,
   Usage,
 } from "@/lib/providers";
 import { Session } from "@/lib/session";
@@ -12,6 +13,7 @@ import { WORKBOT_SYSTEM_PROMPT } from "@/lib/system-prompt";
 
 interface FakeTurnSpec {
   readonly chunks?: readonly string[];
+  readonly toolCalls?: readonly ToolCallRecord[];
   readonly usage?: Usage;
   readonly error?: Error;
 }
@@ -34,7 +36,7 @@ function createFakeProvider(options: {
     name: options.name,
     models: options.models,
     resolveModel: options.resolveModel,
-    async stream(completion, onText) {
+    async stream(completion, events) {
       calls.push({
         ...completion,
         messages: completion.messages.map((m) => ({ ...m })),
@@ -45,8 +47,15 @@ function createFakeProvider(options: {
         usage: { inputTokens: 10, outputTokens: 5 },
       };
 
+      const onText = typeof events === "function" ? events : events.text;
+      const onTool = typeof events === "function" ? undefined : events.tool;
+
+      for (const call of next.toolCalls ?? []) {
+        onTool?.(call);
+      }
+
       for (const chunk of next.chunks ?? []) {
-        onText(chunk);
+        onText?.(chunk);
       }
 
       if (next.error) {
@@ -129,7 +138,7 @@ describe("Session", () => {
       usage: { inputTokens: 100, outputTokens: 20 },
     });
     expect(calls).toHaveLength(1);
-    expect(calls[0]).toEqual({
+    expect(calls[0]).toMatchObject({
       model: "deepseek/deepseek-v4.1-flash",
       system: WORKBOT_SYSTEM_PROMPT,
       messages: [{ role: "user", content: "Hello" }],
@@ -137,6 +146,44 @@ describe("Session", () => {
       temperature: 0.2,
       maxTokens: 256,
     });
+    expect(calls[0].tools?.map((t) => t.name)).toEqual([
+      "calculator",
+      "read_url",
+      "save_note",
+    ]);
+  });
+
+  it("mounts default tools and forwards tool call events through send()", async () => {
+    const toolRecord: ToolCallRecord = {
+      name: "calculator",
+      input: { expression: "6 * 7" },
+      result: "42",
+      isError: false,
+    };
+    const { provider } = createFakeProvider({
+      name: "anthropic",
+      models: [{ id: "claude-sonnet-5-5", price: { input: 2, output: 10 } }],
+      turns: [
+        {
+          toolCalls: [toolRecord],
+          chunks: ["The answer is 42."],
+          usage: { inputTokens: 80, outputTokens: 20 },
+        },
+      ],
+    });
+
+    const session = new Session({ provider });
+    const textChunks: string[] = [];
+    const seenTools: ToolCallRecord[] = [];
+
+    const result = await session.send("What is 6 * 7?", {
+      text: (delta) => textChunks.push(delta),
+      tool: (call) => seenTools.push(call),
+    });
+
+    expect(seenTools).toEqual([toolRecord]);
+    expect(textChunks).toEqual(["The answer is 42."]);
+    expect(result.text).toBe("The answer is 42.");
   });
 
   it("accumulates conversation history across turns and supports system prompt updates", async () => {
