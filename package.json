@@ -10,6 +10,7 @@
     "chat": "node --env-file-if-exists=.env.local --import tsx cli/chat.ts",
     "typecheck": "next typegen && tsc --noEmit",
     "test": "vitest run",
+    "test:live": "vitest run --config vitest.live.config.ts",
     "check:logs": "grep -rn \"console\\.log\" src/ || true",
     "check:env": "node .claude/skills/pre-deploy/check-env.mjs",
     "check": "eslint --max-warnings 0 && prettier --check . && pnpm typecheck && pnpm test && next build && pnpm --filter workbot-site check"
