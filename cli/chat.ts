@@ -13,6 +13,11 @@ import {
   type ProviderName,
   type ToolCallRecord,
 } from "../src/lib/providers";
+import {
+  research,
+  type ResearchOptions,
+  type ResearchSource,
+} from "../src/lib/research";
 import { Session, type CostSummary } from "../src/lib/session";
 import type { Tool } from "../src/lib/tools";
 
@@ -39,6 +44,7 @@ export interface RunChatOptions {
   readonly argv?: readonly string[];
   readonly providers?: Record<ProviderName, Provider>;
   readonly tools?: readonly Tool[];
+  readonly researchOptions?: ResearchOptions;
   readonly io?: ChatIo;
 }
 
@@ -86,10 +92,32 @@ export function formatSlashHelp(): string {
     "Commands:",
     "  /model [provider] [model]  List available models/prices, or switch provider/model",
     "  /system [text]             Show or replace the current system prompt",
+    "  /research <question>       Run 4-step cited research across policies and web",
     "  /cost                      Show cumulative tokens, USD cost, and unpriced models",
     "  /help                      Show this help message",
     "  /exit                      Exit the chat session",
   ].join("\n");
+}
+
+export function formatResearchStep(message: string): string {
+  return `${ANSI_DIM}[research] ${message}${ANSI_RESET}`;
+}
+
+export function formatResearchSources(
+  sources: readonly ResearchSource[],
+): string {
+  if (sources.length === 0) {
+    return "Sources: none";
+  }
+
+  const lines = ["Sources:"];
+  for (const source of sources) {
+    const suffix = source.fallbackUsed ? " [snippet fallback]" : "";
+    lines.push(
+      `  [${source.id}] ${source.title} (${source.reference})${suffix}`,
+    );
+  }
+  return lines.join("\n");
 }
 
 function formatModelPrice(model: Model): string {
@@ -221,13 +249,14 @@ export function parseChatArgs(argv: readonly string[]): ChatCliOptions {
 
 export type SlashCommandOutcome = "continue" | "exit";
 
-export function handleSlashCommand(
+export async function handleSlashCommand(
   line: string,
   session: Session,
   providers: Record<ProviderName, Provider>,
   output: NodeJS.WritableStream,
   errorOutput: NodeJS.WritableStream,
-): SlashCommandOutcome {
+  researchOptions?: ResearchOptions,
+): Promise<SlashCommandOutcome> {
   const trimmed = line.trim();
   const spaceIndex = trimmed.search(/\s/);
   const command = spaceIndex === -1 ? trimmed : trimmed.slice(0, spaceIndex);
@@ -253,6 +282,59 @@ export function handleSlashCommand(
         output.write("System prompt updated.\n");
       }
       return "continue";
+
+    case "/research": {
+      if (!rest) {
+        errorOutput.write("Usage: /research <question>\n");
+        return "continue";
+      }
+
+      let wroteText = false;
+      let lastChar = "";
+
+      try {
+        const result = await research(
+          rest,
+          session.provider,
+          {
+            step(message) {
+              if (wroteText && lastChar !== "\n") {
+                output.write("\n");
+                lastChar = "\n";
+              }
+              output.write(`${formatResearchStep(message)}\n`);
+            },
+            text(delta) {
+              if (delta) {
+                wroteText = true;
+                lastChar = delta[delta.length - 1] ?? "";
+                output.write(delta);
+              }
+            },
+            spend(model, usage) {
+              session.record(model, usage, session.provider);
+            },
+          },
+          researchOptions,
+        );
+
+        if (wroteText && lastChar !== "\n") {
+          output.write("\n");
+        }
+        output.write(`\n${formatResearchSources(result.sources)}\n`);
+        output.write(
+          `${ANSI_DIM}Research tokens: ${result.usage.inputTokens} in / ${result.usage.outputTokens} out${ANSI_RESET}\n`,
+        );
+      } catch (error: unknown) {
+        if (wroteText && lastChar !== "\n") {
+          output.write("\n");
+        }
+        const message = error instanceof Error ? error.message : String(error);
+        errorOutput.write(`Error: ${message}\n`);
+      }
+
+      return "continue";
+    }
 
     case "/model": {
       if (!rest) {
@@ -359,12 +441,13 @@ export async function runChat(options: RunChatOptions = {}): Promise<void> {
       }
 
       if (trimmed.startsWith("/")) {
-        const outcome = handleSlashCommand(
+        const outcome = await handleSlashCommand(
           trimmed,
           session,
           providers,
           io.output,
           io.errorOutput,
+          options.researchOptions,
         );
         if (outcome === "exit") {
           break;
