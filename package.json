@@ -7,6 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
+    "chat": "node --env-file-if-exists=.env.local --import tsx cli/chat.ts",
     "typecheck": "next typegen && tsc --noEmit",
     "test": "vitest run",
     "check:logs": "grep -rn \"console\\.log\" src/ || true",
