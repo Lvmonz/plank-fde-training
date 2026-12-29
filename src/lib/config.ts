@@ -17,11 +17,22 @@ export interface AppConfig {
   readonly openaiDefaultModel: string;
   readonly openaiSmallModel: string;
   readonly braveSearchKey: string;
+  readonly chatProvider: "anthropic" | "openai";
+  readonly chatModel: string;
 }
 
 const DEFAULT_SITE_URL = "http://localhost:3000";
 const DEFAULT_POSTHOG_HOST = "https://us.i.posthog.com";
 const DEFAULT_POSTHOG_API_HOST = "https://us.posthog.com";
+
+// @ai-sdk/anthropic and @ai-sdk/openai instantiate default providers at module
+// import time and throw if *_BASE_URL is defined as an empty string.
+if (process.env.ANTHROPIC_BASE_URL?.trim() === "") {
+  delete process.env.ANTHROPIC_BASE_URL;
+}
+if (process.env.OPENAI_BASE_URL?.trim() === "") {
+  delete process.env.OPENAI_BASE_URL;
+}
 
 export function normalizeAnthropicBaseUrl(rawUrl: string | undefined): string {
   const trimmed = rawUrl?.trim();
@@ -96,5 +107,8 @@ export function getConfig(): AppConfig {
     openaiDefaultModel: process.env.OPENAI_DEFAULT_MODEL?.trim() || "",
     openaiSmallModel: process.env.OPENAI_SMALL_MODEL?.trim() || "",
     braveSearchKey: process.env.BRAVE_SEARCH_KEY?.trim() || "",
+    chatProvider:
+      process.env.CHAT_PROVIDER?.trim() === "openai" ? "openai" : "anthropic",
+    chatModel: process.env.CHAT_MODEL?.trim() || "",
   };
 }

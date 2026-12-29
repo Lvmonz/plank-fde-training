@@ -21,6 +21,8 @@ export default defineConfig({
       OPENAI_DEFAULT_MODEL: "",
       OPENAI_SMALL_MODEL: "",
       BRAVE_SEARCH_KEY: "",
+      CHAT_PROVIDER: "",
+      CHAT_MODEL: "",
     },
   },
 });
