@@ -25,12 +25,13 @@ describe("policies knowledge base loader", () => {
 
     const policies = await listPolicies();
 
-    expect(policies.length).toBeGreaterThanOrEqual(9);
+    expect(policies.length).toBeGreaterThanOrEqual(10);
 
     const slugs = policies.map((policy) => policy.slug);
     expect(slugs).toContain("expense-reimbursement");
     expect(slugs).toContain("business-travel");
     expect(slugs).toContain("office-visitor-and-access-control");
+    expect(slugs).toContain("refunds");
     expect(slugs).not.toContain("CLAUDE");
     expect(slugs).not.toContain("README");
     expect(slugs).not.toContain("AGENTS");
@@ -85,6 +86,16 @@ describe("policies knowledge base loader", () => {
     expect(visitorPolicy?.content).toContain("## Scope");
     expect(visitorPolicy?.content).toContain("## Rules");
     expect(visitorPolicy?.content).toContain("## Exceptions");
+
+    const refundsPolicy = await getPolicy("refunds");
+    expect(refundsPolicy).not.toBeNull();
+    expect(refundsPolicy?.team).toBe("support");
+    expect(refundsPolicy?.title).toBe("Customer Refunds and Credits Policy");
+    expect(refundsPolicy?.updatedAt).toBe("2026-04-18");
+    expect(refundsPolicy?.content).toContain("$200");
+    expect(refundsPolicy?.content).toContain("## Scope");
+    expect(refundsPolicy?.content).toContain("## Rules");
+    expect(refundsPolicy?.content).toContain("## Exceptions");
   });
 
   test("blocks path traversal, meta doc names, and invalid slug formats before touching disk", async () => {

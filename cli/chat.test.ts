@@ -219,7 +219,7 @@ describe("runChat", () => {
     const stdout = getStdout();
     expect(getStderr()).toBe("");
     // Pure piped output: no interactive prompt markers
-    expect(stdout).not.toContain("> ");
+    expect(stdout).not.toMatch(/^> /m);
 
     // Serial execution order guaranteed
     expect(ant.orderLog).toEqual(["start:1", "end:1", "start:2", "end:2"]);
@@ -242,6 +242,7 @@ describe("runChat", () => {
     expect(stdout).toContain("Output tokens: 250\n");
     expect(stdout).toContain("Unpriced models: custom/experimental-1\n");
     expect(stdout).toContain("/model [provider] [model]");
+    expect(stdout).toContain("/research <question>");
 
     // /exit stopped processing before final line
     expect(ant.calls).toHaveLength(2);
@@ -357,5 +358,121 @@ describe("runChat", () => {
     expect(formatToolCallEcho(toolCall)).toBe(
       '\x1b[2m[tool] calculator({"expression":"1234 * 5678"})\x1b[0m',
     );
+  });
+
+  it("executes /research, streams steps and cited answer, records spend to /cost, and leaves chat history clean", async () => {
+    const ant = createScriptedProvider({
+      name: "anthropic",
+      models: [
+        { id: "claude-sonnet-5-5", price: { input: 2, output: 10 } },
+        { id: "claude-haiku-5-5", price: { input: 0.1, output: 0.5 } },
+      ],
+      turns: [
+        // Step 1: plan
+        {
+          chunks: ['{"policies":["refunds"],"searches":[]}'],
+          usage: { inputTokens: 100, outputTokens: 20 },
+        },
+        // Step 3: extract
+        {
+          chunks: ["- Support agents may refund up to $200 without approval."],
+          usage: { inputTokens: 200, outputTokens: 40 },
+        },
+        // Step 4: synthesize
+        {
+          chunks: [
+            "Support agents can refund up to $200 without approval [1].",
+          ],
+          usage: { inputTokens: 300, outputTokens: 50 },
+        },
+        // Subsequent normal chat message verifies history was not polluted by /research
+        {
+          chunks: ["Normal follow-up"],
+          usage: { inputTokens: 50, outputTokens: 10 },
+        },
+      ],
+    });
+    const oai = createScriptedProvider({
+      name: "openai",
+      models: [{ id: "gpt-5.4", price: { input: 2.5, output: 15 } }],
+    });
+
+    const { io, getStdout, getStderr } = createMemoryIo(
+      [
+        "/research",
+        "/research How much can a support agent refund without approval?",
+        "/cost",
+        "Normal question",
+      ],
+      false,
+    );
+
+    await runChat({
+      argv: [],
+      providers: { anthropic: ant.provider, openai: oai.provider },
+      io,
+    });
+
+    const stdout = getStdout();
+    expect(getStderr()).toContain("Usage: /research <question>\n");
+    expect(stdout).toContain("[research] Planning research");
+    expect(stdout).toContain("[research] Gathering");
+    expect(stdout).toContain("[research] Extracting");
+    expect(stdout).toContain("[research] Synthesizing");
+    expect(stdout).toContain(
+      "Support agents can refund up to $200 without approval [1].\n",
+    );
+    expect(stdout).toContain(
+      "[1] Customer Refunds and Credits Policy (content/policies/refunds.md)",
+    );
+    expect(stdout).toContain("Research tokens: 600 in / 110 out");
+    // /cost includes all 3 model calls from /research (100+200+300 in, 20+40+50 out)
+    expect(stdout).toContain("Input tokens: 600\n");
+    expect(stdout).toContain("Output tokens: 110\n");
+
+    // Subsequent chat turn only contains the normal message (no /research residue)
+    expect(ant.calls[3].messages).toEqual([
+      { role: "user", content: "Normal question" },
+    ]);
+  });
+
+  it("reports /research errors to stderr without polluting session messages or stopping the loop", async () => {
+    const ant = createScriptedProvider({
+      name: "anthropic",
+      models: [
+        { id: "claude-sonnet-5-5", price: { input: 2, output: 10 } },
+        { id: "claude-haiku-5-5", price: { input: 0.1, output: 0.5 } },
+      ],
+      turns: [
+        { chunks: ["bad json 1"] },
+        { chunks: ["bad json 2"] },
+        {
+          chunks: ["Recovered after failed research"],
+          usage: { inputTokens: 20, outputTokens: 10 },
+        },
+      ],
+    });
+    const oai = createScriptedProvider({
+      name: "openai",
+      models: [{ id: "gpt-5.4", price: { input: 2.5, output: 15 } }],
+    });
+
+    const { io, getStdout, getStderr } = createMemoryIo(
+      ["/research Broken plan test", "After failure"],
+      false,
+    );
+
+    await runChat({
+      argv: [],
+      providers: { anthropic: ant.provider, openai: oai.provider },
+      io,
+    });
+
+    expect(getStderr()).toContain("Error: Research plan failed validation");
+    expect(getStderr()).toContain("bad json 2");
+    expect(getStdout()).toContain("Recovered after failed research\n");
+    expect(ant.calls[2].messages).toEqual([
+      { role: "user", content: "After failure" },
+    ]);
   });
 });
