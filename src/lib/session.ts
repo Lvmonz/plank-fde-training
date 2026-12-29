@@ -5,14 +5,18 @@ import type {
   ModelPrice,
   Provider,
   ProviderName,
+  StreamEvents,
+  StreamHandler,
   Usage,
 } from "@/lib/providers";
 import { WORKBOT_SYSTEM_PROMPT } from "@/lib/system-prompt";
+import { getTools, type Tool } from "@/lib/tools";
 
 export interface SessionOptions {
   provider: Provider;
   model?: string;
   systemPrompt?: string;
+  tools?: readonly Tool[];
   effort?: Effort;
   temperature?: number;
   maxTokens?: number;
@@ -62,6 +66,7 @@ export class Session {
   provider: Provider;
   model: string;
   systemPrompt: string;
+  tools: readonly Tool[];
   readonly messages: ChatMessage[] = [];
   effort?: Effort;
   temperature?: number;
@@ -72,6 +77,7 @@ export class Session {
     this.provider = options.provider;
     this.model = resolveEffectiveModel(options.provider, options.model);
     this.systemPrompt = options.systemPrompt ?? WORKBOT_SYSTEM_PROMPT;
+    this.tools = options.tools ?? getTools();
     this.effort = options.effort;
     this.temperature = options.temperature;
     this.maxTokens = options.maxTokens;
@@ -85,7 +91,7 @@ export class Session {
 
   async send(
     text: string,
-    onText?: (delta: string) => void,
+    eventsOrOnText?: StreamHandler,
   ): Promise<SendResult> {
     const activeProvider = this.provider;
     const activeModel = this.model;
@@ -94,6 +100,7 @@ export class Session {
       model: activeModel,
       system: this.systemPrompt,
       messages: [...this.messages, userMessage],
+      ...(this.tools.length > 0 ? { tools: this.tools } : {}),
       ...(this.maxTokens !== undefined ? { maxTokens: this.maxTokens } : {}),
       ...(this.effort !== undefined ? { effort: this.effort } : {}),
       ...(this.temperature !== undefined
@@ -101,10 +108,20 @@ export class Session {
         : {}),
     };
 
+    const events: StreamEvents =
+      typeof eventsOrOnText === "function"
+        ? { text: eventsOrOnText }
+        : (eventsOrOnText ?? {});
+
     let reply = "";
-    const usage = await activeProvider.stream(completion, (delta) => {
-      reply += delta;
-      onText?.(delta);
+    const usage = await activeProvider.stream(completion, {
+      text(delta) {
+        reply += delta;
+        events.text?.(delta);
+      },
+      tool(call) {
+        events.tool?.(call);
+      },
     });
 
     this.messages.push(userMessage, { role: "assistant", content: reply });

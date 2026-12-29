@@ -1,14 +1,32 @@
 import Anthropic from "@anthropic-ai/sdk";
-import type { MessageStreamParams } from "@anthropic-ai/sdk/resources/messages/messages";
+import type {
+  MessageParam,
+  MessageStreamParams,
+  Tool as AnthropicTool,
+  ToolResultBlockParam,
+  ToolUseBlock,
+} from "@anthropic-ai/sdk/resources/messages/messages";
 import OpenAI from "openai";
-import type { ChatCompletionCreateParamsStreaming } from "openai/resources/chat/completions/completions";
-import type { ResponseCreateParamsStreaming } from "openai/resources/responses/responses";
+import type {
+  ChatCompletionCreateParamsStreaming,
+  ChatCompletionMessageFunctionToolCall,
+  ChatCompletionMessageParam,
+  ChatCompletionTool,
+} from "openai/resources/chat/completions/completions";
+import type {
+  FunctionTool,
+  ResponseCreateParamsStreaming,
+  ResponseFunctionToolCall,
+  ResponseInputItem,
+  ResponseOutputItem,
+} from "openai/resources/responses/responses";
 
 import {
   getConfig,
   normalizeAnthropicBaseUrl,
   normalizeOpenaiBaseUrl,
 } from "@/lib/config";
+import { toToolJsonSchema, type Tool } from "@/lib/tools";
 
 export interface Usage {
   inputTokens: number;
@@ -32,10 +50,25 @@ export interface ChatMessage {
 
 export type Effort = "low" | "medium" | "high";
 
+export interface ToolCallRecord {
+  readonly name: string;
+  readonly input: unknown;
+  readonly result: string;
+  readonly isError: boolean;
+}
+
+export interface StreamEvents {
+  text?: (delta: string) => void;
+  tool?: (call: ToolCallRecord) => void;
+}
+
+export type StreamHandler = StreamEvents | ((delta: string) => void);
+
 export interface Completion {
   model: string;
   system: string;
   messages: readonly ChatMessage[];
+  tools?: readonly Tool[];
   maxTokens?: number;
   effort?: Effort;
   temperature?: number;
@@ -49,10 +82,7 @@ export interface Provider {
   readonly name: ProviderName;
   readonly models: readonly Model[];
   readonly resolveModel?: (modelId: string) => string;
-  stream(
-    completion: Completion,
-    onText: (delta: string) => void,
-  ): Promise<Usage>;
+  stream(completion: Completion, events: StreamHandler): Promise<Usage>;
 }
 
 export interface ProviderOptions {
@@ -60,6 +90,8 @@ export interface ProviderOptions {
   baseURL?: string;
   fetch?: typeof globalThis.fetch;
 }
+
+export const MAX_TOOL_ROUNDS = 8;
 
 const DEFAULT_ANTHROPIC_MAX_TOKENS = 4096;
 const MAX_RETRIES = 3;
@@ -85,6 +117,80 @@ type AnthropicStreamParams = MessageStreamParams & {
   temperature?: number;
   top_p?: number;
 };
+
+type GeminiToolCall = ChatCompletionMessageFunctionToolCall & {
+  extra_content?: unknown;
+};
+
+function normalizeStreamEvents(events: StreamHandler): StreamEvents {
+  return typeof events === "function" ? { text: events } : events;
+}
+
+export async function runTool(
+  tools: readonly Tool[],
+  name: string,
+  rawInput: unknown,
+): Promise<ToolCallRecord> {
+  const target = tools.find((entry) => entry.name === name);
+  if (!target) {
+    return {
+      name,
+      input: rawInput,
+      result: `Error: Unknown tool "${name}".`,
+      isError: true,
+    };
+  }
+
+  let parsedInput: unknown = rawInput;
+  if (typeof rawInput === "string") {
+    try {
+      parsedInput = JSON.parse(rawInput);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return {
+        name,
+        input: rawInput,
+        result: `Error: Invalid JSON arguments for tool "${name}": ${message}`,
+        isError: true,
+      };
+    }
+  }
+
+  const validated = target.inputSchema.safeParse(parsedInput);
+  if (!validated.success) {
+    const details = validated.error.issues
+      .map((issue) =>
+        issue.path.length > 0
+          ? `${issue.path.join(".")}: ${issue.message}`
+          : issue.message,
+      )
+      .join("; ");
+    return {
+      name,
+      input: parsedInput,
+      result: `Error: Invalid input for tool "${name}": ${details}`,
+      isError: true,
+    };
+  }
+
+  try {
+    const result = await target.run(validated.data);
+    return {
+      name,
+      input: validated.data,
+      result,
+      isError: false,
+    };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return {
+      name,
+      input: validated.data,
+      result: `Error: Tool "${name}" failed: ${message}`,
+      isError: true,
+    };
+  }
+}
 
 function isGeminiDirectEndpoint(baseURL: string): boolean {
   return baseURL.includes("generativelanguage.googleapis.com");
@@ -146,47 +252,110 @@ export function anthropic(options?: ProviderOptions): Provider {
     name: "anthropic",
     models: ANTHROPIC_MODELS,
     resolveModel,
-    async stream(completion, onText) {
+    async stream(completion, eventsOrOnText) {
       const sdk = getClient();
-      const params: AnthropicStreamParams = {
-        model: resolveModel(completion.model),
-        system: completion.system,
-        messages: completion.messages.map((message) => ({
-          role: message.role,
-          content: message.content,
-        })),
-        max_tokens: completion.maxTokens ?? DEFAULT_ANTHROPIC_MAX_TOKENS,
-      };
+      const events = normalizeStreamEvents(eventsOrOnText);
+      const model = resolveModel(completion.model);
+      const registeredTools = completion.tools ?? [];
+      const anthropicTools: AnthropicTool[] | undefined =
+        registeredTools.length > 0
+          ? registeredTools.map((registered) => ({
+              name: registered.name,
+              description: registered.description,
+              input_schema: toToolJsonSchema(
+                registered.inputSchema,
+              ) as AnthropicTool.InputSchema,
+              eager_input_streaming: true,
+            }))
+          : undefined;
 
-      if (completion.effort !== undefined) {
-        params.output_config = { effort: completion.effort };
-      }
+      const messages: MessageParam[] = completion.messages.map((message) => ({
+        role: message.role,
+        content: message.content,
+      }));
+      const totalUsage: Usage = { inputTokens: 0, outputTokens: 0 };
 
-      if (completion.stopSequences?.length) {
-        params.stop_sequences = [...completion.stopSequences];
-      }
+      for (let round = 0; round < MAX_TOOL_ROUNDS; round += 1) {
+        const params: AnthropicStreamParams = {
+          model,
+          system: completion.system,
+          messages,
+          max_tokens: completion.maxTokens ?? DEFAULT_ANTHROPIC_MAX_TOKENS,
+        };
 
-      if (completion.topP !== undefined) {
-        params.top_p = completion.topP;
-      } else if (
-        completion.temperature !== undefined &&
-        completion.effort === undefined
-      ) {
-        params.temperature = completion.temperature;
-      }
-
-      const stream = sdk.messages.stream(params);
-      stream.on("text", (textDelta) => {
-        if (textDelta) {
-          onText(textDelta);
+        if (anthropicTools) {
+          params.tools = anthropicTools;
         }
-      });
+        if (completion.effort !== undefined) {
+          params.output_config = { effort: completion.effort };
+        }
+        if (completion.stopSequences?.length) {
+          params.stop_sequences = [...completion.stopSequences];
+        }
+        if (completion.topP !== undefined) {
+          params.top_p = completion.topP;
+        } else if (
+          completion.temperature !== undefined &&
+          completion.effort === undefined
+        ) {
+          params.temperature = completion.temperature;
+        }
 
-      const finalMessage = await stream.finalMessage();
-      return {
-        inputTokens: finalMessage.usage.input_tokens,
-        outputTokens: finalMessage.usage.output_tokens,
-      };
+        const stream = sdk.messages.stream(params);
+        stream.on("text", (textDelta) => {
+          if (textDelta) {
+            events.text?.(textDelta);
+          }
+        });
+
+        const finalMessage = await stream.finalMessage();
+        totalUsage.inputTokens += finalMessage.usage.input_tokens;
+        totalUsage.outputTokens += finalMessage.usage.output_tokens;
+
+        if (finalMessage.stop_reason !== "tool_use") {
+          break;
+        }
+
+        const toolUseBlocks = finalMessage.content.filter(
+          (block): block is ToolUseBlock => block.type === "tool_use",
+        );
+        if (toolUseBlocks.length === 0 || round === MAX_TOOL_ROUNDS - 1) {
+          break;
+        }
+
+        const records = await Promise.all(
+          toolUseBlocks.map((block) =>
+            runTool(registeredTools, block.name, block.input),
+          ),
+        );
+        for (const record of records) {
+          events.tool?.(record);
+        }
+
+        messages.push({
+          role: "assistant",
+          content: finalMessage.content as MessageParam["content"],
+        });
+
+        const toolResultBlocks: ToolResultBlockParam[] = toolUseBlocks.map(
+          (block, index) => {
+            const record = records[index];
+            return {
+              type: "tool_result",
+              tool_use_id: block.id,
+              content: record.result,
+              ...(record.isError ? { is_error: true } : {}),
+            };
+          },
+        );
+
+        messages.push({
+          role: "user",
+          content: toolResultBlocks,
+        });
+      }
+
+      return totalUsage;
     },
   };
 }
@@ -238,29 +407,216 @@ export function openai(options?: ProviderOptions): Provider {
     name: "openai",
     models: OPENAI_MODELS,
     resolveModel,
-    async stream(completion, onText) {
+    async stream(completion, eventsOrOnText) {
       const { sdk, baseURL } = getClient();
+      const events = normalizeStreamEvents(eventsOrOnText);
       const model = resolveModel(completion.model);
+      const registeredTools = completion.tools ?? [];
+      const totalUsage: Usage = { inputTokens: 0, outputTokens: 0 };
 
       if (isGeminiDirectEndpoint(baseURL)) {
-        const params: ChatCompletionCreateParamsStreaming = {
+        const chatTools: ChatCompletionTool[] | undefined =
+          registeredTools.length > 0
+            ? registeredTools.map((registered) => ({
+                type: "function",
+                function: {
+                  name: registered.name,
+                  description: registered.description,
+                  parameters: toToolJsonSchema(registered.inputSchema),
+                },
+              }))
+            : undefined;
+
+        const chatMessages: ChatCompletionMessageParam[] = [
+          { role: "system", content: completion.system },
+          ...completion.messages.map((message) => ({
+            role: message.role,
+            content: message.content,
+          })),
+        ];
+
+        for (let round = 0; round < MAX_TOOL_ROUNDS; round += 1) {
+          const params: ChatCompletionCreateParamsStreaming = {
+            model,
+            messages: chatMessages,
+            stream: true,
+            stream_options: { include_usage: true },
+          };
+
+          if (chatTools) {
+            params.tools = chatTools;
+          }
+          if (completion.maxTokens !== undefined) {
+            params.max_completion_tokens = completion.maxTokens;
+          }
+          if (completion.effort !== undefined) {
+            params.reasoning_effort = completion.effort;
+          }
+          if (completion.temperature !== undefined) {
+            params.temperature = completion.temperature;
+          }
+          if (completion.topP !== undefined) {
+            params.top_p = completion.topP;
+          }
+          if (completion.stopSequences?.length) {
+            params.stop = [...completion.stopSequences];
+          }
+
+          const stream = await sdk.chat.completions.create(params);
+          let roundUsage: Usage = { inputTokens: 0, outputTokens: 0 };
+          let assistantText = "";
+          let finishReason: string | null = null;
+          const toolCallsByIndex = new Map<
+            number,
+            {
+              id: string;
+              name: string;
+              arguments: string;
+              extra_content?: unknown;
+            }
+          >();
+
+          for await (const chunk of stream) {
+            const choice = chunk.choices[0];
+            if (choice) {
+              const delta = choice.delta?.content;
+              if (delta) {
+                assistantText += delta;
+                events.text?.(delta);
+              }
+
+              const deltaToolCalls = choice.delta?.tool_calls;
+              if (deltaToolCalls) {
+                for (let i = 0; i < deltaToolCalls.length; i += 1) {
+                  const tc = deltaToolCalls[
+                    i
+                  ] as (typeof deltaToolCalls)[number] & {
+                    extra_content?: unknown;
+                  };
+                  const slotIndex = tc.index ?? i;
+                  let entry = toolCallsByIndex.get(slotIndex);
+                  if (!entry) {
+                    entry = { id: "", name: "", arguments: "" };
+                    toolCallsByIndex.set(slotIndex, entry);
+                  }
+                  if (tc.id) {
+                    entry.id = tc.id;
+                  }
+                  if (tc.function?.name) {
+                    entry.name += tc.function.name;
+                  }
+                  if (tc.function?.arguments) {
+                    entry.arguments += tc.function.arguments;
+                  }
+                  if (tc.extra_content !== undefined) {
+                    entry.extra_content = tc.extra_content;
+                  }
+                }
+              }
+
+              if (choice.finish_reason) {
+                finishReason = choice.finish_reason;
+              }
+            }
+
+            if (chunk.usage) {
+              roundUsage = {
+                inputTokens: chunk.usage.prompt_tokens ?? 0,
+                outputTokens: chunk.usage.completion_tokens ?? 0,
+              };
+            }
+          }
+
+          totalUsage.inputTokens += roundUsage.inputTokens;
+          totalUsage.outputTokens += roundUsage.outputTokens;
+
+          if (finishReason === "length") {
+            break;
+          }
+
+          const orderedToolCalls: GeminiToolCall[] = Array.from(
+            toolCallsByIndex.entries(),
+          )
+            .sort(([a], [b]) => a - b)
+            .map(([, call], idx) => ({
+              id: call.id || `call_${idx}`,
+              type: "function" as const,
+              function: {
+                name: call.name,
+                arguments: call.arguments,
+              },
+              ...(call.extra_content !== undefined
+                ? { extra_content: call.extra_content }
+                : {}),
+            }));
+
+          if (orderedToolCalls.length === 0 || round === MAX_TOOL_ROUNDS - 1) {
+            break;
+          }
+
+          const records = await Promise.all(
+            orderedToolCalls.map((call) =>
+              runTool(
+                registeredTools,
+                call.function.name,
+                call.function.arguments,
+              ),
+            ),
+          );
+          for (const record of records) {
+            events.tool?.(record);
+          }
+
+          chatMessages.push({
+            role: "assistant",
+            content: assistantText || null,
+            tool_calls: orderedToolCalls,
+          });
+
+          for (let i = 0; i < orderedToolCalls.length; i += 1) {
+            chatMessages.push({
+              role: "tool",
+              tool_call_id: orderedToolCalls[i].id,
+              content: records[i].result,
+            });
+          }
+        }
+
+        return totalUsage;
+      }
+
+      const responseTools: FunctionTool[] | undefined =
+        registeredTools.length > 0
+          ? registeredTools.map((registered) => ({
+              type: "function",
+              name: registered.name,
+              description: registered.description,
+              parameters: toToolJsonSchema(registered.inputSchema),
+              strict: true,
+            }))
+          : undefined;
+
+      const input: ResponseInputItem[] = completion.messages.map((message) => ({
+        role: message.role,
+        content: message.content,
+      }));
+
+      for (let round = 0; round < MAX_TOOL_ROUNDS; round += 1) {
+        const params: ResponseCreateParamsStreaming = {
           model,
-          messages: [
-            { role: "system", content: completion.system },
-            ...completion.messages.map((message) => ({
-              role: message.role,
-              content: message.content,
-            })),
-          ],
+          instructions: completion.system,
+          input,
           stream: true,
-          stream_options: { include_usage: true },
         };
 
+        if (responseTools) {
+          params.tools = responseTools;
+        }
         if (completion.maxTokens !== undefined) {
-          params.max_completion_tokens = completion.maxTokens;
+          params.max_output_tokens = completion.maxTokens;
         }
         if (completion.effort !== undefined) {
-          params.reasoning_effort = completion.effort;
+          params.reasoning = { effort: completion.effort };
         }
         if (completion.temperature !== undefined) {
           params.temperature = completion.temperature;
@@ -268,76 +624,64 @@ export function openai(options?: ProviderOptions): Provider {
         if (completion.topP !== undefined) {
           params.top_p = completion.topP;
         }
-        if (completion.stopSequences?.length) {
-          params.stop = [...completion.stopSequences];
+
+        const stream = await sdk.responses.create(params);
+        let roundStatus: "completed" | "incomplete" | "other" = "other";
+        let roundOutput: ResponseOutputItem[] = [];
+
+        for await (const event of stream) {
+          if (event.type === "response.output_text.delta") {
+            if (event.delta) {
+              events.text?.(event.delta);
+            }
+          } else if (event.type === "response.completed") {
+            roundStatus = "completed";
+            roundOutput = event.response.output ?? [];
+            totalUsage.inputTokens += event.response.usage?.input_tokens ?? 0;
+            totalUsage.outputTokens += event.response.usage?.output_tokens ?? 0;
+          } else if (event.type === "response.incomplete") {
+            roundStatus = "incomplete";
+            totalUsage.inputTokens += event.response.usage?.input_tokens ?? 0;
+            totalUsage.outputTokens += event.response.usage?.output_tokens ?? 0;
+          } else if (event.type === "response.failed") {
+            throw new Error(
+              event.response.error?.message || "OpenAI response failed",
+            );
+          }
         }
 
-        const stream = await sdk.chat.completions.create(params);
-        let usage: Usage = { inputTokens: 0, outputTokens: 0 };
-
-        for await (const chunk of stream) {
-          const delta = chunk.choices[0]?.delta?.content;
-          if (delta) {
-            onText(delta);
-          }
-          if (chunk.usage) {
-            usage = {
-              inputTokens: chunk.usage.prompt_tokens ?? 0,
-              outputTokens: chunk.usage.completion_tokens ?? 0,
-            };
-          }
+        if (roundStatus !== "completed") {
+          break;
         }
 
-        return usage;
-      }
+        const functionCalls = roundOutput.filter(
+          (item): item is ResponseFunctionToolCall =>
+            item.type === "function_call",
+        );
+        if (functionCalls.length === 0 || round === MAX_TOOL_ROUNDS - 1) {
+          break;
+        }
 
-      const params: ResponseCreateParamsStreaming = {
-        model,
-        instructions: completion.system,
-        input: completion.messages.map((message) => ({
-          role: message.role,
-          content: message.content,
-        })),
-        stream: true,
-      };
+        const records = await Promise.all(
+          functionCalls.map((call) =>
+            runTool(registeredTools, call.name, call.arguments),
+          ),
+        );
+        for (const record of records) {
+          events.tool?.(record);
+        }
 
-      if (completion.maxTokens !== undefined) {
-        params.max_output_tokens = completion.maxTokens;
-      }
-      if (completion.effort !== undefined) {
-        params.reasoning = { effort: completion.effort };
-      }
-      if (completion.temperature !== undefined) {
-        params.temperature = completion.temperature;
-      }
-      if (completion.topP !== undefined) {
-        params.top_p = completion.topP;
-      }
-
-      const stream = await sdk.responses.create(params);
-      let usage: Usage = { inputTokens: 0, outputTokens: 0 };
-
-      for await (const event of stream) {
-        if (event.type === "response.output_text.delta") {
-          if (event.delta) {
-            onText(event.delta);
-          }
-        } else if (
-          event.type === "response.completed" ||
-          event.type === "response.incomplete"
-        ) {
-          usage = {
-            inputTokens: event.response.usage?.input_tokens ?? 0,
-            outputTokens: event.response.usage?.output_tokens ?? 0,
-          };
-        } else if (event.type === "response.failed") {
-          throw new Error(
-            event.response.error?.message || "OpenAI response failed",
-          );
+        input.push(...(roundOutput as ResponseInputItem[]));
+        for (let i = 0; i < functionCalls.length; i += 1) {
+          input.push({
+            type: "function_call_output",
+            call_id: functionCalls[i].call_id,
+            output: records[i].result,
+          });
         }
       }
 
-      return usage;
+      return totalUsage;
     },
   };
 }

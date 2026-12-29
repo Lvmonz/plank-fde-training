@@ -11,8 +11,10 @@ import {
   type Model,
   type Provider,
   type ProviderName,
+  type ToolCallRecord,
 } from "../src/lib/providers";
 import { Session, type CostSummary } from "../src/lib/session";
+import type { Tool } from "../src/lib/tools";
 
 const VALID_PROVIDERS: readonly ProviderName[] = ["anthropic", "openai"];
 const VALID_EFFORTS: readonly Effort[] = ["low", "medium", "high"];
@@ -36,7 +38,25 @@ export interface ChatIo {
 export interface RunChatOptions {
   readonly argv?: readonly string[];
   readonly providers?: Record<ProviderName, Provider>;
+  readonly tools?: readonly Tool[];
   readonly io?: ChatIo;
+}
+
+const ANSI_DIM = "\x1b[2m";
+const ANSI_RESET = "\x1b[0m";
+
+export function formatToolCallEcho(call: ToolCallRecord): string {
+  let serializedInput: string;
+  if (typeof call.input === "string") {
+    serializedInput = call.input;
+  } else {
+    try {
+      serializedInput = JSON.stringify(call.input);
+    } catch {
+      serializedInput = String(call.input);
+    }
+  }
+  return `${ANSI_DIM}[tool] ${call.name}(${serializedInput})${ANSI_RESET}`;
 }
 
 function isProviderName(value: string): value is ProviderName {
@@ -303,6 +323,7 @@ export async function runChat(options: RunChatOptions = {}): Promise<void> {
   const session = new Session({
     provider: providers[parsed.provider],
     model: parsed.model,
+    tools: options.tools,
     effort: parsed.effort,
     temperature: parsed.temperature,
     maxTokens: parsed.maxTokens,
@@ -352,22 +373,32 @@ export async function runChat(options: RunChatOptions = {}): Promise<void> {
         continue;
       }
 
-      let wroteDelta = false;
+      let wroteOutput = false;
       let lastChar = "";
 
       try {
-        await session.send(trimmed, (delta) => {
-          if (delta) {
-            wroteDelta = true;
-            lastChar = delta[delta.length - 1] ?? "";
-            io.output.write(delta);
-          }
+        await session.send(trimmed, {
+          text(delta) {
+            if (delta) {
+              wroteOutput = true;
+              lastChar = delta[delta.length - 1] ?? "";
+              io.output.write(delta);
+            }
+          },
+          tool(call) {
+            if (wroteOutput && lastChar !== "\n") {
+              io.output.write("\n");
+            }
+            io.output.write(`${formatToolCallEcho(call)}\n`);
+            wroteOutput = true;
+            lastChar = "\n";
+          },
         });
-        if (!wroteDelta || lastChar !== "\n") {
+        if (!wroteOutput || lastChar !== "\n") {
           io.output.write("\n");
         }
       } catch (error: unknown) {
-        if (wroteDelta && lastChar !== "\n") {
+        if (wroteOutput && lastChar !== "\n") {
           io.output.write("\n");
         }
         const message = error instanceof Error ? error.message : String(error);
@@ -394,9 +425,13 @@ function isDirectEntry(): boolean {
 }
 
 if (isDirectEntry()) {
-  void runChat().catch((error: unknown) => {
-    const message = error instanceof Error ? error.message : String(error);
-    process.stderr.write(`Error: ${message}\n`);
-    process.exit(1);
-  });
+  void runChat()
+    .then(() => {
+      process.exit(0);
+    })
+    .catch((error: unknown) => {
+      const message = error instanceof Error ? error.message : String(error);
+      process.stderr.write(`Error: ${message}\n`);
+      process.exit(1);
+    });
 }
