@@ -8,11 +8,38 @@ export interface AppConfig {
   readonly posthogApiHost: string;
   readonly posthogProjectId: string;
   readonly posthogPersonalKey: string;
+  readonly anthropicApiKey: string;
+  readonly anthropicBaseUrl: string;
+  readonly anthropicDefaultModel: string;
+  readonly anthropicSmallModel: string;
+  readonly openaiApiKey: string;
+  readonly openaiBaseUrl: string;
+  readonly openaiDefaultModel: string;
+  readonly openaiSmallModel: string;
 }
 
 const DEFAULT_SITE_URL = "http://localhost:3000";
 const DEFAULT_POSTHOG_HOST = "https://us.i.posthog.com";
 const DEFAULT_POSTHOG_API_HOST = "https://us.posthog.com";
+
+export function normalizeAnthropicBaseUrl(rawUrl: string | undefined): string {
+  const trimmed = rawUrl?.trim();
+  if (!trimmed) {
+    return "";
+  }
+  return trimmed.replace(/\/+$/, "").replace(/\/v1$/i, "").replace(/\/+$/, "");
+}
+
+export function normalizeOpenaiBaseUrl(rawUrl: string | undefined): string {
+  const trimmed = rawUrl?.trim();
+  if (!trimmed) {
+    return "";
+  }
+  if (trimmed.includes("generativelanguage.googleapis.com")) {
+    return trimmed.endsWith("/") ? trimmed : `${trimmed}/`;
+  }
+  return trimmed;
+}
 
 function normalizeSiteUrl(rawUrl: string | undefined): string | null {
   const trimmed = rawUrl?.trim();
@@ -59,5 +86,13 @@ export function getConfig(): AppConfig {
       process.env.POSTHOG_API_HOST?.trim() || DEFAULT_POSTHOG_API_HOST,
     posthogProjectId: process.env.POSTHOG_PROJECT_ID?.trim() || "",
     posthogPersonalKey: process.env.POSTHOG_PERSONAL_KEY?.trim() || "",
+    anthropicApiKey: process.env.ANTHROPIC_API_KEY?.trim() || "",
+    anthropicBaseUrl: normalizeAnthropicBaseUrl(process.env.ANTHROPIC_BASE_URL),
+    anthropicDefaultModel: process.env.ANTHROPIC_DEFAULT_MODEL?.trim() || "",
+    anthropicSmallModel: process.env.ANTHROPIC_SMALL_MODEL?.trim() || "",
+    openaiApiKey: process.env.OPENAI_API_KEY?.trim() || "",
+    openaiBaseUrl: normalizeOpenaiBaseUrl(process.env.OPENAI_BASE_URL),
+    openaiDefaultModel: process.env.OPENAI_DEFAULT_MODEL?.trim() || "",
+    openaiSmallModel: process.env.OPENAI_SMALL_MODEL?.trim() || "",
   };
 }
