@@ -9,4 +9,11 @@ export const SCHEMA_STATEMENTS: readonly string[] = [
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`,
   `CREATE INDEX IF NOT EXISTS requests_created_at_idx ON requests (created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS notes (
+    id UUID PRIMARY KEY,
+    title TEXT NOT NULL,
+    content TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`,
+  `CREATE INDEX IF NOT EXISTS notes_created_at_idx ON notes (created_at DESC)`,
 ];

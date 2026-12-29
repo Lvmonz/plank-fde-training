@@ -16,6 +16,7 @@ export interface AppConfig {
   readonly openaiBaseUrl: string;
   readonly openaiDefaultModel: string;
   readonly openaiSmallModel: string;
+  readonly braveSearchKey: string;
 }
 
 const DEFAULT_SITE_URL = "http://localhost:3000";
@@ -94,5 +95,6 @@ export function getConfig(): AppConfig {
     openaiBaseUrl: normalizeOpenaiBaseUrl(process.env.OPENAI_BASE_URL),
     openaiDefaultModel: process.env.OPENAI_DEFAULT_MODEL?.trim() || "",
     openaiSmallModel: process.env.OPENAI_SMALL_MODEL?.trim() || "",
+    braveSearchKey: process.env.BRAVE_SEARCH_KEY?.trim() || "",
   };
 }

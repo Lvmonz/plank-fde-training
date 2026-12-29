@@ -20,6 +20,7 @@ export default defineConfig({
       OPENAI_BASE_URL: "",
       OPENAI_DEFAULT_MODEL: "",
       OPENAI_SMALL_MODEL: "",
+      BRAVE_SEARCH_KEY: "",
     },
   },
 });
