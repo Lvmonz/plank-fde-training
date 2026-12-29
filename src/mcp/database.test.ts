@@ -104,7 +104,7 @@ describe("database MCP server", () => {
     const parsed = JSON.parse("text" in entry ? entry.text : "{}") as {
       tables: string[];
     };
-    expect(parsed.tables).toEqual(["requests"]);
+    expect(parsed.tables).toEqual(["notes", "requests"]);
   });
 
   test("returns columns and pg_constraint definitions from schema tool", async () => {
