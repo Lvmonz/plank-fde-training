@@ -1,8 +1,7 @@
-import { cookies } from "next/headers";
 import { after } from "next/server";
 
 import { getConfig } from "@/lib/config";
-import { VISITOR_COOKIE_NAME } from "@/lib/visitor";
+import { visitorId } from "@/lib/visitor";
 
 const ANONYMOUS_DISTINCT_ID = "anonymous";
 
@@ -25,10 +24,7 @@ export async function track(
     return;
   }
 
-  const cookieStore = await cookies();
-  const distinctId =
-    cookieStore.get(VISITOR_COOKIE_NAME)?.value?.trim() ||
-    ANONYMOUS_DISTINCT_ID;
+  const distinctId = (await visitorId()) ?? ANONYMOUS_DISTINCT_ID;
   const endpoint = `${posthogHost.replace(/\/+$/, "")}/i/v0/e/`;
   const payload = {
     api_key: posthogKey,
