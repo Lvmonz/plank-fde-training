@@ -1,4 +1,8 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { query } from "@/lib/db";
+import { listMemories } from "@/lib/memory";
+import { VISITOR_COOKIE_NAME } from "@/lib/visitor";
 
 import { POST } from "./route";
 
@@ -21,7 +25,12 @@ function parseSseEvents(rawBody: string): Array<Record<string, unknown>> {
 }
 
 describe("/api/chat route handler (live)", () => {
-  afterEach(() => {
+  beforeEach(() => {
+    vi.stubEnv("DATABASE_URL", "memory://");
+  });
+
+  afterEach(async () => {
+    await query("DELETE FROM memories");
     vi.unstubAllEnvs();
   });
 
@@ -69,5 +78,42 @@ describe("/api/chat route handler (live)", () => {
     expect(hasCalculatorCall).toBe(true);
     expect(hasCalculatorOutput).toBe(true);
     expect(textReply.replaceAll(",", "")).toContain("7006652");
+  });
+
+  it("extracts and stores visitor memories after a chat turn on the small model", async () => {
+    vi.stubEnv("CHAT_MODEL", "claude-haiku-5-5");
+    const visitor = "live-chat-memory-visitor";
+
+    const response = await POST(
+      new Request("http://localhost/api/chat", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          cookie: `${VISITOR_COOKIE_NAME}=${visitor}`,
+        },
+        body: JSON.stringify({
+          id: "live-chat-memory-test",
+          messages: [
+            {
+              id: "msg-1",
+              role: "user",
+              parts: [
+                {
+                  type: "text",
+                  text: "Hi, I'm Elena from the procurement team and I always prefer short bulleted summaries.",
+                },
+              ],
+            },
+          ],
+        }),
+      }),
+    );
+
+    expect(response.status).toBe(200);
+    await response.text();
+
+    const stored = await listMemories(visitor);
+    expect(stored.length).toBeGreaterThanOrEqual(1);
+    expect(stored.length).toBeLessThanOrEqual(3);
   });
 });

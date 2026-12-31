@@ -16,4 +16,13 @@ export const SCHEMA_STATEMENTS: readonly string[] = [
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`,
   `CREATE INDEX IF NOT EXISTS notes_created_at_idx ON notes (created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS memories (
+    id UUID PRIMARY KEY,
+    visitor TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('preference', 'entity', 'case')),
+    text TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (visitor, text)
+  )`,
+  `CREATE INDEX IF NOT EXISTS memories_visitor_created_at_idx ON memories (visitor, created_at DESC)`,
 ];
