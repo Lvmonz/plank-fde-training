@@ -17,6 +17,7 @@ import {
   listMemories,
   memoryNote,
   remember,
+  type Memory,
 } from "@/lib/memory";
 import { WORKBOT_SYSTEM_PROMPT } from "@/lib/system-prompt";
 import { visitorId } from "@/lib/visitor";
@@ -125,38 +126,62 @@ export async function POST(request: Request) {
     );
   }
 
-  const visitor = await visitorId(request);
-  const existingMemories = visitor ? await listMemories(visitor) : [];
-  const note = memoryNote(existingMemories);
+  const loadVisitorMemories = async (): Promise<{
+    visitor: string | undefined;
+    existingMemories: Memory[];
+  }> => {
+    const visitor = await visitorId(request);
+    const existingMemories = visitor ? await listMemories(visitor) : [];
+    return { visitor, existingMemories };
+  };
 
-  let keptMessages = validated.data;
-  let compactionSummary = "";
-  try {
-    const compacted = await compact(
-      chatModel("small"),
-      validated.data,
-      DEFAULT_CONTEXT_BUDGET,
-      {
-        abortSignal: AbortSignal.any([
-          request.signal,
-          AbortSignal.timeout(CONTEXT_COMPACT_TIMEOUT_MS),
-        ]),
-      },
-    );
-    keptMessages = compacted.kept;
-    compactionSummary = compacted.summary;
-  } catch (error) {
-    console.error("[/api/chat] context compaction failed", {
-      conversationId: envelope.data.id,
-      error,
-    });
-    const fallback = fitContext(validated.data, DEFAULT_CONTEXT_BUDGET);
-    keptMessages = fallback.kept;
-    if (fallback.dropped.length > 0) {
-      const noun = fallback.dropped.length === 1 ? "message" : "messages";
-      compactionSummary = `${fallback.dropped.length} earlier ${noun} omitted because summarization was unavailable.`;
+  const compactHistory = async (): Promise<{
+    keptMessages: UIMessage[];
+    compactionSummary: string;
+  }> => {
+    try {
+      const compacted = await compact(
+        chatModel("small"),
+        validated.data,
+        DEFAULT_CONTEXT_BUDGET,
+        {
+          abortSignal: AbortSignal.any([
+            request.signal,
+            AbortSignal.timeout(CONTEXT_COMPACT_TIMEOUT_MS),
+          ]),
+        },
+      );
+      return {
+        keptMessages: compacted.kept,
+        compactionSummary: compacted.summary,
+      };
+    } catch (error) {
+      if (request.signal.aborted) {
+        return { keptMessages: validated.data, compactionSummary: "" };
+      }
+
+      console.error("[/api/chat] context compaction failed", {
+        conversationId: envelope.data.id,
+        error,
+      });
+      const fallback = fitContext(validated.data, DEFAULT_CONTEXT_BUDGET);
+      let compactionSummary = "";
+      if (fallback.dropped.length > 0) {
+        const noun = fallback.dropped.length === 1 ? "message" : "messages";
+        compactionSummary = `${fallback.dropped.length} earlier ${noun} omitted because summarization was unavailable.`;
+      }
+      return { keptMessages: fallback.kept, compactionSummary };
     }
+  };
+
+  const [{ visitor, existingMemories }, { keptMessages, compactionSummary }] =
+    await Promise.all([loadVisitorMemories(), compactHistory()]);
+
+  if (request.signal.aborted) {
+    return new Response(null, { status: 499 });
   }
+
+  const note = memoryNote(existingMemories);
 
   const instructionSections = [WORKBOT_SYSTEM_PROMPT];
   if (note) {

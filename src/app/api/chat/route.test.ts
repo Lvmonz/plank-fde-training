@@ -469,6 +469,54 @@ describe("/api/chat route handler", () => {
     expect(serializedPrompt).not.toContain("z".repeat(500));
   });
 
+  test("POST short-circuits without logging or streaming when request signal is already aborted during compaction", async () => {
+    const controller = new AbortController();
+    const mainModel = createTextStreamModel("Should never stream.");
+    const abortingSmallModel = new MockLanguageModelV4({
+      doGenerate: async () => {
+        controller.abort();
+        throw new Error("aborted");
+      },
+    });
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    vi.spyOn(chatModule, "chatModel").mockImplementation((size = "default") =>
+      size === "small" ? abortingSmallModel : mainModel,
+    );
+
+    const largeMiddle = "x".repeat(100_000);
+    const request = new Request(CHAT_URL, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      signal: controller.signal,
+      body: JSON.stringify({
+        id: "conv-aborted",
+        messages: [
+          {
+            id: "msg-0",
+            role: "user",
+            parts: [{ type: "text", text: "First" }],
+          },
+          {
+            id: "msg-1",
+            role: "assistant",
+            parts: [{ type: "text", text: largeMiddle }],
+          },
+          {
+            id: "msg-2",
+            role: "user",
+            parts: [{ type: "text", text: "Latest" }],
+          },
+        ],
+      }),
+    });
+
+    const response = await POST(request);
+    expect(response.status).toBe(499);
+    expect(mainModel.doStreamCalls).toHaveLength(0);
+    expect(errorSpy).not.toHaveBeenCalled();
+  });
+
   test("POST logs diagnostics without failing the response when small-model extraction errors", async () => {
     const visitor = "visitor-error-1";
     const mainModel = createTextStreamModel("Here is your answer.");

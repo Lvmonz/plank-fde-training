@@ -306,4 +306,61 @@ describe("context budget and compaction", () => {
     );
     expect(model.doGenerateCalls).toHaveLength(1);
   });
+
+  test("sizeOf handles shared DAG references without mislabeling them as circular and caps deep nesting", () => {
+    const shared = { label: "shared-payload" };
+    const dagMsg: UIMessage = {
+      id: "m-dag",
+      role: "assistant",
+      parts: [
+        {
+          type: "dynamic-tool",
+          toolName: "lookup",
+          toolCallId: "call_dag",
+          state: "output-available",
+          input: { a: shared, b: shared },
+          output: "ok",
+        },
+      ],
+    };
+
+    const expectedChars =
+      "lookup".length +
+      JSON.stringify({ a: shared, b: shared }).length +
+      "ok".length;
+    expect(sizeOf(dagMsg)).toBe(Math.ceil(expectedChars / 4));
+
+    // Build a deeply nested steering-message beyond MAX_PART_NESTING_DEPTH.
+    let nestedPart: Record<string, unknown> = {
+      type: "text",
+      text: "deep-leaf",
+    };
+    for (let i = 0; i < 20; i += 1) {
+      nestedPart = { type: "steering-message", parts: [nestedPart] };
+    }
+    const deepMsg = {
+      id: "m-deep",
+      role: "user",
+      parts: [nestedPart],
+    } as unknown as UIMessage;
+    expect(sizeOf(deepMsg)).toBe(0);
+  });
+
+  test("summarize wraps transcript in delimiter tags, strips control chars, and caps runaway summaries", async () => {
+    const runaway = `\u0000\u0007Injected header\t\tline\n${"w".repeat(3_000)}`;
+    const model = createSummaryMockModel(runaway);
+    const dropped = [textMessage("d1", "user", "Check Q4 budget approval.")];
+
+    const summary = await summarize(model, dropped);
+    expect(summary.length).toBeLessThanOrEqual(1_500);
+    expect(summary).toMatch(/\.\.\.$/);
+    expect(summary).not.toMatch(
+      /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/,
+    );
+
+    const call = model.doGenerateCalls[0];
+    const promptJson = extractPromptText(call);
+    expect(promptJson).toContain("<conversation_transcript>");
+    expect(promptJson).toContain("</conversation_transcript>");
+  });
 });
