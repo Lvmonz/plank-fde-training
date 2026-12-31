@@ -58,15 +58,16 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 
 Detailed domain conventions live in path-scoped rule files (read explicitly if working outside their matched globs):
 
-| Domain                                                        | Rule File                                  | Scope                                                               |
-| ------------------------------------------------------------- | ------------------------------------------ | ------------------------------------------------------------------- |
-| Tickets, Figma, Git rebase, workspaces & test isolation       | `.claude/rules/workflow-and-workspace.md`  | `docs/**`, root configs, `site/**`                                  |
-| Next.js 16 dynamic boundaries, shadcn UI, routing & analytics | `.claude/rules/nextjs-ui.md`               | `src/app/**`, `src/components/**`, `src/hooks/**`                   |
-| API 3-file contract & status codes                            | `src/app/api/CLAUDE.md`                    | `src/app/api/**`                                                    |
-| Postgres/PGlite DB, requests, policies & custom MCP servers   | `.claude/rules/data-policies-mcp.md`       | `src/lib/db*`, `request*`, `policies*`, `mcp/**`                    |
-| Policy Markdown front matter & authoring                      | `content/policies/CLAUDE.md`               | `content/policies/**`                                               |
-| Dual LLM providers, tools, research chain & Web/CLI chat      | `.claude/rules/ai-providers-tools-chat.md` | `src/lib/providers*`, `tools*`, `chat*`, `cli/**`, `/chat`          |
-| Generative UI catalog, patch stream & dashboards workbench    | `.claude/rules/generative-ui.md`           | `src/lib/catalog*`, `/api/generate`, `generated-ui*`, `/dashboards` |
+| Domain                                                        | Rule File                                  | Scope                                                                          |
+| ------------------------------------------------------------- | ------------------------------------------ | ------------------------------------------------------------------------------ |
+| Tickets, Figma, Git rebase, workspaces & test isolation       | `.claude/rules/workflow-and-workspace.md`  | `docs/**`, root configs, `site/**`                                             |
+| Next.js 16 dynamic boundaries, shadcn UI, routing & analytics | `.claude/rules/nextjs-ui.md`               | `src/app/**`, `src/components/**`, `src/hooks/**`                              |
+| API 3-file contract & status codes                            | `src/app/api/CLAUDE.md`                    | `src/app/api/**`                                                               |
+| Postgres/PGlite DB, requests, policies & custom MCP servers   | `.claude/rules/data-policies-mcp.md`       | `src/lib/db*`, `request*`, `policies*`, `mcp/**`                               |
+| Policy Markdown front matter & authoring                      | `content/policies/CLAUDE.md`               | `content/policies/**`                                                          |
+| Dual LLM providers, tools, research chain & Web/CLI chat      | `.claude/rules/ai-providers-tools-chat.md` | `src/lib/providers*`, `tools*`, `chat*`, `cli/**`, `/chat`                     |
+| Generative UI catalog, patch stream & dashboards workbench    | `.claude/rules/generative-ui.md`           | `src/lib/catalog*`, `/api/generate`, `generated-ui*`, `/dashboards`            |
+| Context budget, compaction & visitor-scoped long-term memory  | `.claude/rules/context-and-memory.md`      | `src/lib/visitor*`, `memory*`, `context*`, `schema*`, `/api/chat`, `/settings` |
 
 ## Communication Language
 
