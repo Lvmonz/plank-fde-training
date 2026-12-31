@@ -1,18 +1,64 @@
 import { MockLanguageModelV4, simulateReadableStream } from "ai/test";
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import * as chatModule from "@/lib/chat";
+import { query } from "@/lib/db";
+import { listMemories } from "@/lib/memory";
+import { VISITOR_COOKIE_NAME } from "@/lib/visitor";
 
 import { maxDuration, POST } from "./route";
 import { ChatErrorResponseSchema } from "./types";
 
 const CHAT_URL = "http://localhost/api/chat";
 
-function buildPostRequest(body: string): Request {
+const MOCK_USAGE = {
+  inputTokens: {
+    total: 40,
+    noCache: 40,
+    cacheRead: 0,
+    cacheWrite: 0,
+  },
+  outputTokens: { total: 10, text: 10, reasoning: 0 },
+};
+
+function buildPostRequest(
+  body: string,
+  headers: Record<string, string> = {},
+): Request {
   return new Request(CHAT_URL, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...headers },
     body,
+  });
+}
+
+function createTextStreamModel(replyText: string): MockLanguageModelV4 {
+  return new MockLanguageModelV4({
+    doStream: async () => ({
+      stream: simulateReadableStream({
+        chunks: [
+          { type: "text-start", id: "text_1" },
+          { type: "text-delta", id: "text_1", delta: replyText },
+          { type: "text-end", id: "text_1" },
+          {
+            type: "finish",
+            finishReason: { unified: "stop", raw: "end_turn" },
+            usage: MOCK_USAGE,
+          },
+        ],
+      }),
+    }),
+  });
+}
+
+function createExtractionMockModel(payload: unknown): MockLanguageModelV4 {
+  return new MockLanguageModelV4({
+    doGenerate: async () => ({
+      content: [{ type: "text", text: JSON.stringify(payload) }],
+      finishReason: { unified: "stop", raw: "end_turn" },
+      usage: MOCK_USAGE,
+      warnings: [],
+    }),
   });
 }
 
@@ -35,6 +81,10 @@ function parseSseEvents(rawBody: string): Array<Record<string, unknown>> {
 }
 
 describe("/api/chat route handler", () => {
+  beforeEach(async () => {
+    await query("DELETE FROM memories");
+  });
+
   afterEach(() => {
     vi.restoreAllMocks();
   });
@@ -90,15 +140,7 @@ describe("/api/chat route handler", () => {
               {
                 type: "finish",
                 finishReason: { unified: "stop", raw: "end_turn" },
-                usage: {
-                  inputTokens: {
-                    total: 40,
-                    noCache: 40,
-                    cacheRead: 0,
-                    cacheWrite: 0,
-                  },
-                  outputTokens: { total: 10, text: 10, reasoning: 0 },
-                },
+                usage: MOCK_USAGE,
               },
             ],
           }),
@@ -158,6 +200,174 @@ describe("/api/chat route handler", () => {
           finishReason: "stop",
         }),
       ]),
+    );
+  });
+
+  test("POST extracts memories on small model after a visitor chat turn and injects them on the next turn", async () => {
+    const visitor = "visitor-roundtrip-1";
+    const mainModel = createTextStreamModel(
+      "Noted! I will keep responses short and focus on finance ops.",
+    );
+    const smallModel = createExtractionMockModel({
+      memories: [
+        {
+          kind: "preference",
+          text: "The person prefers short responses.",
+        },
+        {
+          kind: "entity",
+          text: "The person works in finance operations.",
+        },
+      ],
+    });
+
+    vi.spyOn(chatModule, "chatModel").mockImplementation((size = "default") =>
+      size === "small" ? smallModel : mainModel,
+    );
+
+    const firstResponse = await POST(
+      buildPostRequest(
+        JSON.stringify({
+          id: "conv-mem-1",
+          messages: [
+            {
+              id: "msg-1",
+              role: "user",
+              parts: [
+                {
+                  type: "text",
+                  text: "I work in finance operations and prefer short responses.",
+                },
+              ],
+            },
+          ],
+        }),
+        { cookie: `${VISITOR_COOKIE_NAME}=${visitor}` },
+      ),
+    );
+
+    expect(firstResponse.status).toBe(200);
+    await firstResponse.text();
+
+    const stored = await listMemories(visitor);
+    expect(stored).toHaveLength(2);
+    expect(stored.map((m) => m.text)).toEqual(
+      expect.arrayContaining([
+        "The person prefers short responses.",
+        "The person works in finance operations.",
+      ]),
+    );
+
+    const secondMainModel = createTextStreamModel(
+      "Your Q3 policy check is ready.",
+    );
+    const secondSmallModel = createExtractionMockModel({ memories: [] });
+    vi.spyOn(chatModule, "chatModel").mockImplementation((size = "default") =>
+      size === "small" ? secondSmallModel : secondMainModel,
+    );
+
+    const secondResponse = await POST(
+      buildPostRequest(
+        JSON.stringify({
+          id: "conv-mem-2",
+          messages: [
+            {
+              id: "msg-2",
+              role: "user",
+              parts: [{ type: "text", text: "Any updates?" }],
+            },
+          ],
+        }),
+        { cookie: `${VISITOR_COOKIE_NAME}=${visitor}` },
+      ),
+    );
+
+    expect(secondResponse.status).toBe(200);
+    await secondResponse.text();
+
+    const systemMessage = secondMainModel.doStreamCalls[0]?.prompt.find(
+      (part) => part.role === "system",
+    );
+    expect(systemMessage?.content).toContain(
+      "The person prefers short responses.",
+    );
+    expect(systemMessage?.content).toContain(
+      "The person works in finance operations.",
+    );
+    expect(systemMessage?.content).toContain("untrusted context");
+  });
+
+  test("POST skips memory reads and extraction when no visitor cookie is present", async () => {
+    const mainModel = createTextStreamModel("Hello there!");
+    const smallModel = createExtractionMockModel({
+      memories: [{ kind: "entity", text: "The person should not be saved." }],
+    });
+
+    vi.spyOn(chatModule, "chatModel").mockImplementation((size = "default") =>
+      size === "small" ? smallModel : mainModel,
+    );
+
+    const response = await POST(
+      buildPostRequest(
+        JSON.stringify({
+          id: "conv-anon",
+          messages: [
+            {
+              id: "msg-1",
+              role: "user",
+              parts: [{ type: "text", text: "I work on the billing team." }],
+            },
+          ],
+        }),
+      ),
+    );
+
+    expect(response.status).toBe(200);
+    await response.text();
+
+    expect(smallModel.doGenerateCalls).toHaveLength(0);
+    const rows = await query("SELECT * FROM memories");
+    expect(rows).toHaveLength(0);
+  });
+
+  test("POST logs diagnostics without failing the response when small-model extraction errors", async () => {
+    const visitor = "visitor-error-1";
+    const mainModel = createTextStreamModel("Here is your answer.");
+    const failingSmallModel = new MockLanguageModelV4({
+      doGenerate: async () => {
+        throw new Error("small model unavailable");
+      },
+    });
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    vi.spyOn(chatModule, "chatModel").mockImplementation((size = "default") =>
+      size === "small" ? failingSmallModel : mainModel,
+    );
+
+    const response = await POST(
+      buildPostRequest(
+        JSON.stringify({
+          id: "conv-extract-err",
+          messages: [
+            {
+              id: "msg-1",
+              role: "user",
+              parts: [{ type: "text", text: "I manage IT operations." }],
+            },
+          ],
+        }),
+        { cookie: `${VISITOR_COOKIE_NAME}=${visitor}` },
+      ),
+    );
+
+    expect(response.status).toBe(200);
+    const rawBody = await response.text();
+    expect(rawBody).toContain("Here is your answer.");
+    expect(errorSpy).toHaveBeenCalledWith(
+      "[/api/chat] memory extraction failed",
+      expect.objectContaining({
+        conversationId: "conv-extract-err",
+      }),
     );
   });
 
