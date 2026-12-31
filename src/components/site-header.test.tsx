@@ -10,6 +10,8 @@ test("SiteHeader renders brand and primary navigation links", () => {
   expect(html).toContain('href="/"');
   expect(html).toContain("Chat");
   expect(html).toContain('href="/chat"');
+  expect(html).toContain("Dashboards");
+  expect(html).toContain('href="/dashboards"');
   expect(html).toContain("Requests");
   expect(html).toContain('href="/requests"');
   expect(html).toContain("Policies");

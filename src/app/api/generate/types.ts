@@ -1,5 +1,8 @@
 import { z } from "zod";
 
+export const MAX_SPEC_ELEMENTS = 250;
+export const MAX_SPEC_JSON_CHARS = 100_000;
+
 export const GenerateElementSchema = z.looseObject({
   type: z.string().min(1),
   props: z.record(z.string(), z.unknown()).default({}),
@@ -7,11 +10,21 @@ export const GenerateElementSchema = z.looseObject({
   slots: z.record(z.string(), z.array(z.string())).optional(),
 });
 
-export const GenerateSpecSchema = z.looseObject({
-  root: z.string(),
-  elements: z.record(z.string(), GenerateElementSchema),
-  state: z.record(z.string(), z.unknown()).optional(),
-});
+export const GenerateSpecSchema = z
+  .looseObject({
+    root: z.string(),
+    elements: z
+      .record(z.string(), GenerateElementSchema)
+      .refine(
+        (elements) => Object.keys(elements).length <= MAX_SPEC_ELEMENTS,
+        `Spec must contain at most ${MAX_SPEC_ELEMENTS} elements`,
+      ),
+    state: z.record(z.string(), z.unknown()).optional(),
+  })
+  .refine(
+    (spec) => JSON.stringify(spec).length <= MAX_SPEC_JSON_CHARS,
+    `Spec serialized size must be at most ${MAX_SPEC_JSON_CHARS} characters`,
+  );
 
 export const GenerateRequestSchema = z.object({
   prompt: z

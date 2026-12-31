@@ -19,6 +19,8 @@ describe("AdminLayout and admin navigation", () => {
     expect(html).toContain("Administration");
     expect(html).toContain("Overview");
     expect(html).toContain('href="/admin"');
+    expect(html).toContain("Dashboards");
+    expect(html).toContain('href="/dashboards"');
     expect(html).toContain("Assistant");
     expect(html).toContain('href="/admin/assistant"');
     expect(html).toContain("Settings");
@@ -97,6 +99,7 @@ describe("AdminSettingsPage and legacy route cleanup", () => {
     const footerHtml = renderToStaticMarkup(<Footer />);
 
     expect(homeHtml).toContain('href="/chat"');
+    expect(homeHtml).toContain('href="/dashboards"');
     expect(homeHtml).toContain('href="/admin/settings"');
     expect(homeHtml).not.toContain('href="/settings"');
 
