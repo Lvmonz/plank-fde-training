@@ -18,6 +18,7 @@ import {
   getRequest,
   listRequests,
   parseRequestFilters,
+  requestSummary,
   updateRequest,
   type CreateRequestInput,
   type WorkRequest,
@@ -397,5 +398,125 @@ describe("work request schemas and Postgres store", () => {
       status: "in_progress",
     });
     expect(refreshed[0].title).toBe("Engineering in progress latest");
+  });
+
+  test("requestSummary returns zeroed enum buckets and empty latest when store is empty", async () => {
+    const summary = await requestSummary();
+
+    expect(summary).toEqual({
+      total: 0,
+      byStatus: { open: 0, in_progress: 0, done: 0 },
+      byTeam: { operations: 0, finance: 0, support: 0, engineering: 0 },
+      byPriority: { low: 0, medium: 0, high: 0 },
+      latest: [],
+    });
+  });
+
+  test("requestSummary aggregates total, status, team, priority, and caps latest to 10 newest records", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-06-02T09:00:00.000Z"));
+
+    const fixtures: Array<{
+      title: string;
+      team: WorkRequest["team"];
+      priority: WorkRequest["priority"];
+      status: WorkRequest["status"];
+    }> = [
+      {
+        title: "Request 01",
+        team: "operations",
+        priority: "low",
+        status: "open",
+      },
+      {
+        title: "Request 02",
+        team: "finance",
+        priority: "medium",
+        status: "in_progress",
+      },
+      {
+        title: "Request 03",
+        team: "support",
+        priority: "high",
+        status: "done",
+      },
+      {
+        title: "Request 04",
+        team: "engineering",
+        priority: "high",
+        status: "open",
+      },
+      {
+        title: "Request 05",
+        team: "engineering",
+        priority: "medium",
+        status: "in_progress",
+      },
+      { title: "Request 06", team: "support", priority: "low", status: "done" },
+      {
+        title: "Request 07",
+        team: "operations",
+        priority: "high",
+        status: "open",
+      },
+      { title: "Request 08", team: "finance", priority: "low", status: "open" },
+      {
+        title: "Request 09",
+        team: "engineering",
+        priority: "high",
+        status: "done",
+      },
+      {
+        title: "Request 10",
+        team: "support",
+        priority: "medium",
+        status: "in_progress",
+      },
+      {
+        title: "Request 11",
+        team: "operations",
+        priority: "low",
+        status: "open",
+      },
+      {
+        title: "Request 12",
+        team: "engineering",
+        priority: "high",
+        status: "done",
+      },
+    ];
+
+    const createdIds: string[] = [];
+    for (const fixture of fixtures) {
+      const created = await createRequest({
+        ...VALID_INPUT,
+        title: fixture.title,
+        team: fixture.team,
+        priority: fixture.priority,
+      });
+      if (fixture.status !== "open") {
+        await updateRequest(created.id, { status: fixture.status });
+      }
+      createdIds.push(created.id);
+    }
+
+    const summary = await requestSummary();
+
+    expect(summary.total).toBe(12);
+    expect(summary.byStatus).toEqual({ open: 5, in_progress: 3, done: 4 });
+    expect(summary.byTeam).toEqual({
+      operations: 3,
+      finance: 2,
+      support: 3,
+      engineering: 4,
+    });
+    expect(summary.byPriority).toEqual({ low: 4, medium: 3, high: 5 });
+    expect(summary.latest).toHaveLength(10);
+    expect(summary.latest.map((item) => item.id)).toEqual(
+      createdIds.slice(-10).reverse(),
+    );
+    expect(summary.latest[0].title).toBe("Request 12");
+    expect(summary.latest[0].createdAt).toBeInstanceOf(Date);
+    expect(summary.latest[9].title).toBe("Request 03");
   });
 });

@@ -5,10 +5,17 @@ import { z } from "zod";
 import { query } from "@/lib/db";
 import {
   CreateRequestSchema,
+  PRIORITIES,
+  STATUSES,
+  TEAMS,
   UpdateRequestSchema,
   WorkRequestSchema,
   type CreateRequestInput,
+  type Priority,
   type RequestListFilters,
+  type RequestStatus,
+  type RequestSummary,
+  type Team,
   type UpdateRequestInput,
   type WorkRequest,
 } from "@/lib/request-model";
@@ -130,4 +137,98 @@ export async function updateRequest(
   );
 
   return rows[0] ? WorkRequestSchema.parse(rows[0]) : null;
+}
+
+interface SummaryCountRow {
+  dimension: string;
+  bucket: string;
+  count: number;
+}
+
+interface RequestSummaryQueryRow extends Record<string, unknown> {
+  counts: SummaryCountRow[] | string;
+  latest: unknown[] | string;
+}
+
+function parseJsonArray<T>(value: T[] | string | undefined): T[] {
+  if (Array.isArray(value)) {
+    return value;
+  }
+  if (typeof value === "string") {
+    const parsed: unknown = JSON.parse(value);
+    return Array.isArray(parsed) ? (parsed as T[]) : [];
+  }
+  return [];
+}
+
+function zeroCounts<K extends string>(keys: readonly K[]): Record<K, number> {
+  return Object.fromEntries(keys.map((key) => [key, 0])) as Record<K, number>;
+}
+
+export async function requestSummary(): Promise<RequestSummary> {
+  await io();
+
+  const rows = await query<RequestSummaryQueryRow>(
+    `WITH grouped AS (
+       SELECT
+         CASE
+           WHEN GROUPING(status) = 0 THEN 'status'
+           WHEN GROUPING(team) = 0 THEN 'team'
+           WHEN GROUPING(priority) = 0 THEN 'priority'
+           ELSE 'total'
+         END AS dimension,
+         COALESCE(status, team, priority, 'all') AS bucket,
+         COUNT(*)::int AS count
+       FROM requests
+       GROUP BY GROUPING SETS ((status), (team), (priority), ())
+     ),
+     latest AS (
+       SELECT ${SELECT_REQUEST_COLUMNS}
+       FROM requests
+       ORDER BY created_at DESC
+       LIMIT 10
+     )
+     SELECT
+       COALESCE(
+         (SELECT json_agg(json_build_object('dimension', dimension, 'bucket', bucket, 'count', count)) FROM grouped),
+         '[]'::json
+       ) AS counts,
+       COALESCE(
+         (SELECT json_agg(row_to_json(latest) ORDER BY latest."createdAt" DESC) FROM latest),
+         '[]'::json
+       ) AS latest`,
+  );
+
+  const byStatus = zeroCounts(STATUSES);
+  const byTeam = zeroCounts(TEAMS);
+  const byPriority = zeroCounts(PRIORITIES);
+  let total = 0;
+
+  const row = rows[0];
+  const counts = parseJsonArray<SummaryCountRow>(row?.counts);
+
+  for (const entry of counts) {
+    const count = Number(entry.count);
+    if (entry.dimension === "total") {
+      total = count;
+    } else if (entry.dimension === "status" && entry.bucket in byStatus) {
+      byStatus[entry.bucket as RequestStatus] = count;
+    } else if (entry.dimension === "team" && entry.bucket in byTeam) {
+      byTeam[entry.bucket as Team] = count;
+    } else if (entry.dimension === "priority" && entry.bucket in byPriority) {
+      byPriority[entry.bucket as Priority] = count;
+    }
+  }
+
+  const latest = parseJsonArray<unknown>(row?.latest).map((item) =>
+    WorkRequestSchema.parse(item),
+  );
+
+  return {
+    total,
+    byStatus,
+    byTeam,
+    byPriority,
+    latest,
+  };
 }
