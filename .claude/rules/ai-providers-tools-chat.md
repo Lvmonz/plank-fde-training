@@ -1,0 +1,46 @@
+---
+paths:
+  - "src/lib/providers*"
+  - "src/lib/system-prompt*"
+  - "src/lib/session*"
+  - "src/lib/tools*"
+  - "src/lib/calculator*"
+  - "src/lib/web*"
+  - "src/lib/research*"
+  - "src/lib/chat*"
+  - "src/lib/conversations*"
+  - "cli/**"
+  - "src/app/api/chat/**"
+  - "src/components/chat/**"
+  - "src/app/chat/**"
+  - "src/app/admin/assistant/**"
+---
+
+# Dual LLM Providers, Tools, Research Chain & Web/CLI Chat
+
+- **Dual-Provider Streaming Interface (`src/lib/providers.ts`):**
+  - Export `Usage`, `ModelPrice` (per 1M tokens; lives only on model lists, never guessed/hardcoded elsewhere), `Model`, `ChatMessage`, `Effort`, `Completion`, `ToolCallRecord`, `StreamEvents`, `Provider`, `MAX_TOOL_ROUNDS = 8`, `runTool`, `anthropic(options?)`, and `openai(options?)`.
+  - **Lazy SDK init** (with `maxRetries: 3`): instantiate SDK clients only on first `stream()` call, throwing a clear error if API key is empty.
+  - **Model catalogs & `resolveModel`:**
+    - `anthropic()` models: `claude-sonnet-5-5` (default), `claude-haiku-5-5` (small), `claude-opus-5-5`, `deepseek/deepseek-v4-pro`, `deepseek/deepseek-v4.1-flash`. Resolve `claude-haiku-5-5` -> `anthropicSmallModel` and `claude-sonnet-5-5`/`claude-opus-5-5` -> `anthropicDefaultModel` when set. If `anthropicBaseUrl` is set, strip trailing `/v1` and pass `{ apiKey: null, authToken: key, baseURL }` for OpenRouter Bearer auth.
+    - `openai()` models: `gpt-5.4` (default), `gpt-5.4-mini` (small), `gemini-4-neon`, `gemini-helium`, `gemini-3.8-flash`, `gemini-3.5-flash-lite`. Resolve `gpt-5.4-mini` -> `openaiSmallModel` and `gpt-5.4` -> `openaiDefaultModel` when set. Preserve trailing `/` for `generativelanguage.googleapis.com/.../v1beta/openai/`.
+  - **Three wire protocols & 8-round tool loop:**
+    - `anthropic()`: Messages API (`eager_input_streaming: true`), default `max_tokens: 4096`, never send `temperature` by default (`temperature` and `top_p` mutually exclusive). Run tools only when `stop_reason === "tool_use"`; append assistant content and single user message with ordered `tool_result` blocks (`is_error: true` on failure).
+    - `openai()` default: Responses API (`strict: true`), handle `response.output_text.delta`, `completed`, `incomplete` (extract usage, never run tools), and `failed` (throw). Preserve full `output` (including `reasoning` items) before appending `function_call_output`.
+    - `openai()` Gemini direct (`generativelanguage.googleapis.com`): Chat Completions (`stream_options: { include_usage: true }`, omit empty `stop: []` and unrequested `max_completion_tokens`). Preserve `extra_content` (`google.thought_signature`) across tool rounds; never run tools when `finish_reason === "length"`.
+  - **Unified `runTool`:** Validate inputs with Zod `inputSchema`, run parallel calls via `Promise.all` preserving order, and convert unknown tools / validation failures / runtime errors into `{ isError: true, result }` so the model self-corrects without throwing.
+- **System Prompt (`src/lib/system-prompt.ts`):** Pure English prose constant `WORKBOT_SYSTEM_PROMPT`, strictly `< 200` words, zero helper functions or conditional logic, 4 paragraphs (identity, source policy, safety rules, concise tone).
+- **Session & Terminal CLI (`src/lib/session.ts` & `cli/chat.ts`):**
+  - `Session` resolves active model IDs via `resolveModel`, records per-turn usage & cost using actual responding model prices (listing unpriced models explicitly rather than guessing), supports mid-session `use(provider, model?)`, and never pollutes history/cost on failed turns.
+  - `cli/chat.ts` supports `--provider`/`--model`/`--effort`/`--temperature`/`--max-tokens`, `/model`, `/system`, `/cost`, `/research <q>`, `/help`, `/exit`; prints prompt only when `process.stdin.isTTY`; calls `process.exit(0)` only in direct CLI entrypoint after `runChat()` so DB pools exit cleanly while keeping `runChat()` testable.
+- **Four-Tool Registry (`src/lib/tools.ts`, `calculator.ts`, `web.ts`, `notes.ts`):**
+  - Convert Zod schemas via `z.toJSONSchema()` (strip `$schema`, require all properties). Register `calculator`, `read_url`, `save_note`, and conditionally `web_search` only when `braveSearchKey` is non-empty.
+  - `calculator.ts`: deterministic recursive-descent parser (`+`, `-`, `*`, `/`, `%`, right-associative `^`, unary `+/-`, parens); zero `eval`/`new Function`; reject non-finite outputs.
+  - `web.ts`: `readPage` enforces strict SSRF protection (`http:`/`https:` only; block localhost, `.internal`, RFC1918/loopback/CGNAT/link-local/metadata IPv4 & IPv6; DNS `lookup(..., { all: true })` on live hosts; `redirect: "manual"` up to 5 hops re-checking SSRF each hop; 512 KB byte cap; strip `<script>/<style>/<noscript>` keeping block newlines; 8,000-char cap). `searchWeb` queries Brave Search API.
+  - `notes.ts`: persists to `notes` table via `@/lib/db`.
+- **4-Step Research Chain (`src/lib/research.ts`):** Small model plans `{ policies, searches }` (strip Markdown fences, retry once with Zod error, throw with raw output on 2nd failure) -> collect policies + web pages (skip searches if no `BRAVE_SEARCH_KEY`; fallback to snippet on `readPage` failure; lock `[1]..[n]` IDs) -> parallel large-model extraction (`Promise.all`) -> streaming large-model synthesis with inline `[n]` citations.
+- **Vercel AI SDK v7 & Web Chat (`src/lib/chat.ts`, `/api/chat`, `src/components/chat/`, `src/lib/conversations.ts`):**
+  - `aiModel` / `chatModel` read `getConfig()` dynamically per call (never cache at module top-level). Append `/v1` + `authToken` for non-empty `anthropicBaseUrl`; attach `createGeminiCompatFetch` on Gemini direct `.chat()` to backfill missing `delta.tool_calls[].index` and preserve `extra_content` across rounds. Wrap `getTools()` via `chatTools()`.
+  - `POST /api/chat`: `maxDuration = 60`, validate `{ id, messages }` + `safeValidateUIMessages`, run `streamText(..., stopWhen: isStepCount(8))`, return `createUIMessageStreamResponse({ stream: toUIMessageStream(...) })`.
+  - Web chat components (`code-block.tsx`, `markdown.tsx`, `tool-call.tsx`, `message.tsx`, `chat.tsx`): copy raw `preRef.current.textContent`, theme-aware `.hljs` rules in `globals.css`, handle all `ToolCall` states (`input-streaming`, `input-available`, `output-available`, `output-error`, `output-denied`, `approval-*`), auto-scroll when near bottom, show `Stop` while streaming, persist via `onMessages` only when transitioning back to `"ready"`.
+  - `conversations.ts` + `/chat` + `/admin/assistant`: cache parsed `localStorage` array reference by raw string for `useSyncExternalStore`; constant empty array for SSR; call `await io()` before `crypto.randomUUID()` inside `<Suspense>` so prerendered `/chat` HTML contains zero baked UUIDs; mount `<Chat key={activeId} ... />` and isolated `<Chat id="admin-assistant" />`.
