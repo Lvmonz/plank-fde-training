@@ -94,16 +94,16 @@ describe("AdminSettingsPage and legacy route cleanup", () => {
     expect(html).toContain("Commit");
   });
 
-  test("Home links to /chat and /admin/settings instead of legacy /settings", () => {
+  test("Home and Footer link to public /settings while AdminNav keeps /admin/settings", () => {
     const homeHtml = renderToStaticMarkup(<Home />);
     const footerHtml = renderToStaticMarkup(<Footer />);
 
     expect(homeHtml).toContain('href="/chat"');
     expect(homeHtml).toContain('href="/dashboards"');
-    expect(homeHtml).toContain('href="/admin/settings"');
-    expect(homeHtml).not.toContain('href="/settings"');
+    expect(homeHtml).toContain('href="/settings"');
+    expect(homeHtml).not.toContain('href="/admin/settings"');
 
-    expect(footerHtml).toContain('href="/admin/settings"');
-    expect(footerHtml).not.toContain('href="/settings"');
+    expect(footerHtml).toContain('href="/settings"');
+    expect(footerHtml).not.toContain('href="/admin/settings"');
   });
 });

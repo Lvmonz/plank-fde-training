@@ -55,7 +55,9 @@ export function SiteHeader({
             variant={showAdminBadge ? "secondary" : "ghost"}
             size="sm"
           >
-            <Link href="/admin/settings">Settings</Link>
+            <Link href={showAdminBadge ? "/admin/settings" : "/settings"}>
+              Settings
+            </Link>
           </Button>
         </nav>
       </div>
