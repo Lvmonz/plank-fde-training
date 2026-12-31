@@ -71,6 +71,14 @@ export type UpdateRequestInput = z.infer<typeof UpdateRequestSchema>;
 export type WorkRequest = z.infer<typeof WorkRequestSchema>;
 export type RequestListFilters = z.infer<typeof RequestFiltersSchema>;
 
+export interface RequestSummary {
+  total: number;
+  byStatus: Record<RequestStatus, number>;
+  byTeam: Record<Team, number>;
+  byPriority: Record<Priority, number>;
+  latest: WorkRequest[];
+}
+
 export function parseRequestFilters(
   input?: Record<string, string | string[] | undefined>,
 ): RequestListFilters {

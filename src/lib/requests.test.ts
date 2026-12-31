@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { ZodError } from "zod";
 
+import * as dbModule from "@/lib/db";
 import { query } from "@/lib/db";
 import {
   CreateRequestSchema,
@@ -18,6 +19,7 @@ import {
   getRequest,
   listRequests,
   parseRequestFilters,
+  requestSummary,
   updateRequest,
   type CreateRequestInput,
   type WorkRequest,
@@ -37,6 +39,7 @@ describe("work request schemas and Postgres store", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.restoreAllMocks();
   });
 
   test("exports expected readonly enum constants and display labels", () => {
@@ -397,5 +400,86 @@ describe("work request schemas and Postgres store", () => {
       status: "in_progress",
     });
     expect(refreshed[0].title).toBe("Engineering in progress latest");
+  });
+
+  test("requestSummary returns zero-initialized counts and empty latest when table is empty", async () => {
+    const summary = await requestSummary();
+
+    expect(summary).toEqual({
+      total: 0,
+      byStatus: { open: 0, in_progress: 0, done: 0 },
+      byTeam: { operations: 0, finance: 0, support: 0, engineering: 0 },
+      byPriority: { low: 0, medium: 0, high: 0 },
+      latest: [],
+    });
+  });
+
+  test("requestSummary aggregates counts in one SQL query and caps latest at 10 newest-first", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-06-01T12:00:00.000Z"));
+
+    const created: WorkRequest[] = [];
+    const seeds: Array<{
+      team: WorkRequest["team"];
+      priority: WorkRequest["priority"];
+      status: WorkRequest["status"];
+    }> = [
+      { team: "engineering", priority: "high", status: "open" },
+      { team: "engineering", priority: "medium", status: "in_progress" },
+      { team: "engineering", priority: "low", status: "done" },
+      { team: "finance", priority: "high", status: "open" },
+      { team: "finance", priority: "medium", status: "done" },
+      { team: "support", priority: "high", status: "in_progress" },
+      { team: "support", priority: "low", status: "open" },
+      { team: "support", priority: "low", status: "open" },
+      { team: "operations", priority: "medium", status: "done" },
+      { team: "engineering", priority: "high", status: "open" },
+      { team: "finance", priority: "low", status: "in_progress" },
+      { team: "engineering", priority: "high", status: "done" },
+    ];
+
+    for (let i = 0; i < seeds.length; i += 1) {
+      const seed = seeds[i];
+      const item = await createRequest({
+        title: `Request item #${i + 1}`,
+        details: `Detailed work item description for seed number ${i + 1}.`,
+        team: seed.team,
+        priority: seed.priority,
+      });
+      if (seed.status !== "open") {
+        const updated = await updateRequest(item.id, { status: seed.status });
+        created.push(updated ?? item);
+      } else {
+        created.push(item);
+      }
+    }
+
+    const querySpy = vi.spyOn(dbModule, "query");
+    const summary = await requestSummary();
+
+    expect(querySpy).toHaveBeenCalledTimes(1);
+    expect(querySpy.mock.calls[0]?.[0]).toContain("GROUPING SETS");
+
+    expect(summary.total).toBe(12);
+    expect(summary.byStatus).toEqual({ open: 5, in_progress: 3, done: 4 });
+    expect(summary.byTeam).toEqual({
+      operations: 1,
+      finance: 3,
+      support: 3,
+      engineering: 5,
+    });
+    expect(summary.byPriority).toEqual({ low: 4, medium: 3, high: 5 });
+
+    expect(summary.latest).toHaveLength(10);
+    expect(summary.latest.map((item) => item.id)).toEqual(
+      created
+        .slice(-10)
+        .reverse()
+        .map((item) => item.id),
+    );
+    for (const item of summary.latest) {
+      expect(item.createdAt).toBeInstanceOf(Date);
+      expect(WorkRequestSchema.parse(item)).toEqual(item);
+    }
   });
 });

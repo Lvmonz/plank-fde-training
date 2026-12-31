@@ -8,7 +8,11 @@ import {
   UpdateRequestSchema,
   WorkRequestSchema,
   type CreateRequestInput,
+  type Priority,
   type RequestListFilters,
+  type RequestStatus,
+  type RequestSummary,
+  type Team,
   type UpdateRequestInput,
   type WorkRequest,
 } from "@/lib/request-model";
@@ -130,4 +134,109 @@ export async function updateRequest(
   );
 
   return rows[0] ? WorkRequestSchema.parse(rows[0]) : null;
+}
+
+interface SummaryCountRow {
+  bucket: string;
+  key: string;
+  count: number | string;
+}
+
+interface SummaryQueryRow {
+  counts: SummaryCountRow[] | string;
+  latest: unknown[] | string;
+  [key: string]: unknown;
+}
+
+export async function requestSummary(): Promise<RequestSummary> {
+  await io();
+
+  const rows = await query<SummaryQueryRow>(
+    `WITH grouped AS (
+       SELECT
+         CASE
+           WHEN GROUPING(status) = 0 THEN 'status'
+           WHEN GROUPING(team) = 0 THEN 'team'
+           WHEN GROUPING(priority) = 0 THEN 'priority'
+           ELSE 'total'
+         END AS bucket,
+         COALESCE(status, team, priority, 'total') AS key,
+         COUNT(*)::int AS count
+       FROM requests
+       GROUP BY GROUPING SETS ((status), (team), (priority), ())
+     ),
+     latest AS (
+       SELECT ${SELECT_REQUEST_COLUMNS}
+       FROM requests
+       ORDER BY created_at DESC
+       LIMIT 10
+     )
+     SELECT
+       COALESCE((SELECT json_agg(grouped) FROM grouped), '[]'::json) AS counts,
+       COALESCE((SELECT json_agg(latest ORDER BY "createdAt" DESC) FROM latest), '[]'::json) AS latest`,
+  );
+
+  const byStatus: Record<RequestStatus, number> = {
+    open: 0,
+    in_progress: 0,
+    done: 0,
+  };
+  const byTeam: Record<Team, number> = {
+    operations: 0,
+    finance: 0,
+    support: 0,
+    engineering: 0,
+  };
+  const byPriority: Record<Priority, number> = {
+    low: 0,
+    medium: 0,
+    high: 0,
+  };
+  let total = 0;
+
+  const row = rows[0];
+  const counts: SummaryCountRow[] =
+    typeof row?.counts === "string"
+      ? (JSON.parse(row.counts) as SummaryCountRow[])
+      : Array.isArray(row?.counts)
+        ? row.counts
+        : [];
+  const rawLatest: unknown[] =
+    typeof row?.latest === "string"
+      ? (JSON.parse(row.latest) as unknown[])
+      : Array.isArray(row?.latest)
+        ? row.latest
+        : [];
+
+  for (const entry of counts) {
+    const count = Number(entry.count);
+    if (entry.bucket === "total") {
+      total = count;
+    } else if (
+      entry.bucket === "status" &&
+      Object.prototype.hasOwnProperty.call(byStatus, entry.key)
+    ) {
+      byStatus[entry.key as RequestStatus] = count;
+    } else if (
+      entry.bucket === "team" &&
+      Object.prototype.hasOwnProperty.call(byTeam, entry.key)
+    ) {
+      byTeam[entry.key as Team] = count;
+    } else if (
+      entry.bucket === "priority" &&
+      Object.prototype.hasOwnProperty.call(byPriority, entry.key)
+    ) {
+      byPriority[entry.key as Priority] = count;
+    }
+  }
+
+  const latest = rawLatest.map((item) => WorkRequestSchema.parse(item));
+
+  return {
+    total,
+    byStatus,
+    byTeam,
+    byPriority,
+    latest,
+  };
 }
