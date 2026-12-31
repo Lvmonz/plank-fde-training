@@ -17,7 +17,7 @@ import { chatModel } from "@/lib/chat";
 import { getConfig } from "@/lib/config";
 import { requestSummary, type RequestSummary } from "@/lib/requests";
 
-import { GenerateRequestSchema } from "./types";
+import { GenerateRequestSchema, GenerateSpecSchema } from "./types";
 
 export const maxDuration = 60;
 
@@ -104,9 +104,9 @@ function extractCurrentSpec(
     return currentSpec;
   }
 
-  const previousSpec = context?.previousSpec;
-  if (isNonEmptySpec(previousSpec)) {
-    return previousSpec;
+  const parsedPrevious = GenerateSpecSchema.safeParse(context?.previousSpec);
+  if (parsedPrevious.success && isNonEmptySpec(parsedPrevious.data)) {
+    return parsedPrevious.data;
   }
 
   return null;

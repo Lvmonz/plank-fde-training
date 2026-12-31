@@ -189,6 +189,75 @@ describe("/api/generate route handler", () => {
     expect(errorSpy).not.toHaveBeenCalled();
   });
 
+  test("POST falls back to validated context.previousSpec and ignores malformed context.previousSpec", async () => {
+    const patch = JSON.stringify({
+      op: "replace",
+      path: "/elements/page/props/title",
+      value: "Patched",
+    });
+
+    const mockModel = new MockLanguageModelV4({
+      doStream: async () => ({
+        stream: simulateReadableStream({
+          chunks: [
+            { type: "text-start", id: "t1" },
+            { type: "text-delta", id: "t1", delta: `${patch}\n` },
+            { type: "text-end", id: "t1" },
+            makeFinishChunk("stop"),
+          ],
+        }),
+      }),
+    });
+
+    vi.spyOn(chatModule, "chatModel").mockReturnValue(mockModel);
+
+    const validResponse = await POST(
+      buildPostRequest(
+        JSON.stringify({
+          prompt: "Update heading",
+          currentSpec: { root: "", elements: {} },
+          context: {
+            previousSpec: {
+              root: "page",
+              elements: {
+                page: {
+                  type: "Page",
+                  props: { title: "From Context", subtitle: null },
+                  children: [],
+                },
+              },
+            },
+          },
+        }),
+      ),
+    );
+    expect(validResponse.status).toBe(200);
+    await validResponse.text();
+    expect(extractSystemText(mockModel.doStreamCalls[0])).toContain(
+      "From Context",
+    );
+
+    const malformedResponse = await POST(
+      buildPostRequest(
+        JSON.stringify({
+          prompt: "Fresh view",
+          currentSpec: { root: "", elements: {} },
+          context: {
+            previousSpec: {
+              root: "page",
+              elements: { page: { bad: true } },
+            },
+          },
+        }),
+      ),
+    );
+    expect(malformedResponse.status).toBe(200);
+    await malformedResponse.text();
+    expect(extractSystemText(mockModel.doStreamCalls[1])).not.toContain(
+      "CURRENT SPEC",
+    );
+  });
+
   test("POST strips accidental Markdown code fences and stray prose across streamed chunks", async () => {
     const patch1 = JSON.stringify({
       op: "add",

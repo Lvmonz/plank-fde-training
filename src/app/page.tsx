@@ -1,6 +1,11 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { Activity, MessageSquare, Settings } from "lucide-react";
+import {
+  Activity,
+  LayoutDashboard,
+  MessageSquare,
+  Settings,
+} from "lucide-react";
 
 import { SiteHeader } from "@/components/site-header";
 import { Button } from "@/components/ui/button";
@@ -33,11 +38,22 @@ export default function Home() {
           </p>
         </div>
 
-        <div className="flex w-full max-w-xs flex-col items-stretch justify-center gap-3 sm:max-w-none sm:flex-row sm:items-center">
+        <div className="flex w-full max-w-xs flex-col items-stretch justify-center gap-3 sm:max-w-none sm:flex-row sm:flex-wrap sm:items-center">
           <Button asChild size="lg" className="w-full sm:w-auto">
             <Link href="/chat">
               <MessageSquare />
               Chat
+            </Link>
+          </Button>
+          <Button
+            asChild
+            variant="outline"
+            size="lg"
+            className="w-full sm:w-auto"
+          >
+            <Link href="/dashboards">
+              <LayoutDashboard />
+              Dashboards
             </Link>
           </Button>
           <Button
