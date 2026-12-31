@@ -492,8 +492,18 @@ function TabsField({
     value ?? fallbackValue,
   );
 
+  React.useEffect(() => {
+    if (
+      hasBinding &&
+      fallbackValue.length > 0 &&
+      (boundValue === undefined || boundValue === null || boundValue === "")
+    ) {
+      setBoundValue(fallbackValue);
+    }
+  }, [boundValue, fallbackValue, hasBinding, setBoundValue]);
+
   const activeValue = hasBinding
-    ? (boundValue ?? fallbackValue)
+    ? boundValue || fallbackValue
     : uncontrolledValue || fallbackValue;
 
   return (
@@ -507,7 +517,7 @@ function TabsField({
         }
         onChangeEvent();
       }}
-      className="w-full"
+      className="w-full min-w-0"
     >
       {safeTabs.length > 0 ? (
         <TabsList className="flex-wrap">
@@ -763,7 +773,7 @@ const {
 } = defineRegistry(catalog, {
   components: {
     Page: ({ props, children }) => (
-      <section data-slot="gen-page" className="space-y-6">
+      <section data-slot="gen-page" className="w-full min-w-0 space-y-6">
         {props.title || props.subtitle ? (
           <header className="space-y-1">
             {props.title ? (
@@ -776,7 +786,7 @@ const {
             ) : null}
           </header>
         ) : null}
-        <div className="space-y-5">{children}</div>
+        <div className="w-full min-w-0 space-y-5">{children}</div>
       </section>
     ),
 
@@ -792,7 +802,9 @@ const {
           data-slot="gen-stack"
           className={cn(
             "flex",
-            direction === "horizontal" ? "flex-row flex-wrap" : "flex-col",
+            direction === "horizontal"
+              ? "flex-row flex-wrap"
+              : "w-full min-w-0 flex-col",
             gap,
             align,
           )}
@@ -812,7 +824,7 @@ const {
       return (
         <div
           data-slot="gen-grid"
-          className={cn("grid", GRID_COL_CLASSES[colKey], gap)}
+          className={cn("grid w-full min-w-0", GRID_COL_CLASSES[colKey], gap)}
         >
           {children}
         </div>
@@ -820,16 +832,24 @@ const {
     },
 
     Card: ({ props, children }) => (
-      <Card>
+      <Card className="w-full min-w-0">
         {props.title || props.description ? (
-          <CardHeader>
-            {props.title ? <CardTitle>{props.title}</CardTitle> : null}
+          <CardHeader className="min-w-0">
+            {props.title ? (
+              <CardTitle className="min-w-0 break-words">
+                {props.title}
+              </CardTitle>
+            ) : null}
             {props.description ? (
-              <CardDescription>{props.description}</CardDescription>
+              <CardDescription className="min-w-0 break-words">
+                {props.description}
+              </CardDescription>
             ) : null}
           </CardHeader>
         ) : null}
-        {children ? <CardContent>{children}</CardContent> : null}
+        {children ? (
+          <CardContent className="min-w-0">{children}</CardContent>
+        ) : null}
       </Card>
     ),
 
@@ -883,23 +903,25 @@ const {
           : String(props.value ?? "");
 
       return (
-        <Card size="sm" data-slot="gen-metric">
-          <CardHeader className="pb-0">
-            <CardDescription className="text-xs font-medium uppercase tracking-wide">
+        <Card size="sm" data-slot="gen-metric" className="w-full min-w-0">
+          <CardHeader className="min-w-0 pb-0">
+            <CardDescription className="min-w-0 break-words text-xs font-medium uppercase tracking-wide">
               {props.label}
             </CardDescription>
           </CardHeader>
-          <CardContent className="space-y-1">
+          <CardContent className="min-w-0 space-y-1">
             <div
               className={cn(
-                "text-2xl font-semibold tracking-tight tabular-nums",
+                "min-w-0 break-words text-2xl font-semibold tracking-tight tabular-nums",
                 TONE_METRIC_ACCENT[tone],
               )}
             >
               {displayValue}
             </div>
             {props.hint ? (
-              <p className="text-xs text-muted-foreground">{props.hint}</p>
+              <p className="min-w-0 break-words text-xs text-muted-foreground">
+                {props.hint}
+              </p>
             ) : null}
           </CardContent>
         </Card>
@@ -913,7 +935,7 @@ const {
           : 0;
       const clamped = Math.max(0, Math.min(100, numeric));
       return (
-        <div data-slot="gen-progress" className="space-y-1.5">
+        <div data-slot="gen-progress" className="w-full min-w-0 space-y-1.5">
           {props.label ? (
             <div className="flex items-center justify-between gap-2 text-xs">
               <span className="font-medium text-foreground">{props.label}</span>
@@ -947,7 +969,7 @@ const {
       return (
         <Alert
           variant={tone === "danger" ? "destructive" : "default"}
-          className={TONE_ALERT_CLASSES[tone]}
+          className={cn("w-full min-w-0", TONE_ALERT_CLASSES[tone])}
         >
           <AlertTitle>{props.title}</AlertTitle>
           {props.description ? (
@@ -972,14 +994,14 @@ const {
 
       if (columns.length === 0) {
         return (
-          <p className="rounded-lg border border-dashed border-border p-4 text-center text-sm text-muted-foreground">
+          <p className="w-full min-w-0 rounded-lg border border-dashed border-border p-4 text-center text-sm text-muted-foreground">
             {props.emptyText ?? "No data available."}
           </p>
         );
       }
 
       return (
-        <div className="rounded-lg border border-border">
+        <div className="w-full min-w-0 rounded-lg border border-border">
           <Table>
             {props.caption ? (
               <TableCaption>{props.caption}</TableCaption>
@@ -1029,7 +1051,7 @@ const {
       );
 
       return (
-        <div data-slot="gen-bar-chart" className="space-y-3">
+        <div data-slot="gen-bar-chart" className="w-full min-w-0 space-y-3">
           {props.title ? (
             <h3 className="text-sm font-medium text-foreground">
               {props.title}
@@ -1106,7 +1128,7 @@ const {
       const polylinePoints = coords.map((p) => `${p.x},${p.y}`).join(" ");
 
       return (
-        <div data-slot="gen-line-chart" className="space-y-2.5">
+        <div data-slot="gen-line-chart" className="w-full min-w-0 space-y-2.5">
           {props.title ? (
             <h3 className="text-sm font-medium text-foreground">
               {props.title}
@@ -1191,7 +1213,7 @@ const {
       });
 
       return (
-        <div data-slot="gen-pie-chart" className="space-y-3">
+        <div data-slot="gen-pie-chart" className="w-full min-w-0 space-y-3">
           {props.title ? (
             <h3 className="text-sm font-medium text-foreground">
               {props.title}
@@ -1275,7 +1297,7 @@ const {
 
       if (items.length === 0) {
         return (
-          <p className="rounded-lg border border-dashed border-border p-4 text-center text-sm text-muted-foreground">
+          <p className="w-full min-w-0 rounded-lg border border-dashed border-border p-4 text-center text-sm text-muted-foreground">
             {props.emptyText ?? "No timeline events."}
           </p>
         );
@@ -1284,7 +1306,7 @@ const {
       return (
         <ol
           data-slot="gen-timeline"
-          className="relative space-y-4 border-l border-border pl-5"
+          className="relative w-full min-w-0 space-y-4 border-l border-border pl-5"
         >
           {items.map((item, index) => {
             const tone = resolveTone(item?.tone);
@@ -1340,7 +1362,7 @@ const {
         onSubmit={(event) => {
           event.preventDefault();
         }}
-        className="space-y-4 rounded-xl border border-border bg-card p-4 sm:p-5"
+        className="w-full min-w-0 space-y-4 rounded-xl border border-border bg-card p-4 sm:p-5"
       >
         {props.title || props.description ? (
           <div className="space-y-1">
@@ -1441,16 +1463,17 @@ const {
 
 export { workBotRegistry, workBotHandlers, executeWorkBotAction };
 
-function applyStateSnapshot(
+export function applyStateSnapshot(
   store: StateStore,
   nextState: Record<string, unknown> | undefined,
-): void {
+  appliedKeys: ReadonlySet<string>,
+): Set<string> {
   const prev = store.getSnapshot();
   const target = nextState ?? {};
   const updates: Record<string, unknown> = {};
 
-  for (const key of Object.keys(prev)) {
-    if (!Object.hasOwn(target, key)) {
+  for (const key of appliedKeys) {
+    if (!Object.hasOwn(target, key) && Object.hasOwn(prev, key)) {
       updates[`/${key}`] = undefined;
     }
   }
@@ -1461,6 +1484,8 @@ function applyStateSnapshot(
   if (Object.keys(updates).length > 0) {
     store.update(updates);
   }
+
+  return new Set(Object.keys(target));
 }
 
 function ActionsBridge({ children }: { children: React.ReactNode }) {
@@ -1556,6 +1581,7 @@ export const GeneratedUI = React.memo(function GeneratedUI({
   const sanitizedSpec = React.useMemo(() => sanitizeSpec(spec), [spec]);
 
   const lastSpecStateKeyRef = React.useRef<string | null>(null);
+  const appliedSpecStateKeysRef = React.useRef<Set<string>>(new Set());
   React.useEffect(() => {
     const nextStateKey = serializeStateSnapshot(sanitizedSpec?.state);
     if (nextStateKey === lastSpecStateKeyRef.current) {
@@ -1564,9 +1590,17 @@ export const GeneratedUI = React.memo(function GeneratedUI({
     const hadPreviousState = lastSpecStateKeyRef.current !== null;
     lastSpecStateKeyRef.current = nextStateKey;
     if (sanitizedSpec?.state) {
-      applyStateSnapshot(activeStore, sanitizedSpec.state);
+      appliedSpecStateKeysRef.current = applyStateSnapshot(
+        activeStore,
+        sanitizedSpec.state,
+        appliedSpecStateKeysRef.current,
+      );
     } else if (hadPreviousState && sanitizedSpec) {
-      applyStateSnapshot(activeStore, undefined);
+      appliedSpecStateKeysRef.current = applyStateSnapshot(
+        activeStore,
+        undefined,
+        appliedSpecStateKeysRef.current,
+      );
     }
   }, [activeStore, sanitizedSpec]);
 

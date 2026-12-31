@@ -58,7 +58,7 @@ export const catalog = defineCatalog(schema, {
       }),
       slots: ["default"],
       description:
-        "Flex layout container stacking child elements vertically or horizontally.",
+        "Flex layout container stacking child elements vertically or horizontally. Use Grid for multi-column cards or metrics; use horizontal Stack only for inline badges or buttons.",
     },
     Grid: {
       props: z.object({
@@ -189,7 +189,7 @@ export const catalog = defineCatalog(schema, {
       }),
       slots: [],
       description:
-        "Chronological vertical timeline listing milestones or recent work requests.",
+        'Leaf component (`slots: []`) rendering a chronological vertical timeline from `props.items` (an array or `{ "$state": "/..." }` array of `{ title, subtitle, meta, tone }`). Never use `repeat` or `$computed` with Timeline; for tab filtering, render separate Timeline elements with `visible: { "$state": "/activeTab", "eq": "..." }`.',
     },
     Tabs: {
       props: z.object({
@@ -200,7 +200,7 @@ export const catalog = defineCatalog(schema, {
       slots: ["default"],
       events: ["change"],
       description:
-        'Tabbed switcher emitting "change". Bind `value` with `{ "$bindState": "/activeTab" }` so child panels can react to the active tab.',
+        'Tabbed switcher emitting "change". Bind `value` with `{ "$bindState": "/activeTab" }` and initialize `/state/activeTab` in `state` to match `defaultValue` so child panels can react to the active tab.',
     },
     Form: {
       props: z.object({
