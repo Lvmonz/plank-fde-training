@@ -3,8 +3,30 @@ import { createStateStore } from "@json-render/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
+const effectCaptureRef = vi.hoisted(() => ({
+  current: null as Array<() => void | (() => void)> | null,
+}));
+
+vi.mock("react", async () => {
+  const actual = await vi.importActual<typeof import("react")>("react");
+  return {
+    ...actual,
+    useEffect: (
+      effect: () => void | (() => void),
+      deps?: readonly unknown[],
+    ) => {
+      if (effectCaptureRef.current) {
+        effectCaptureRef.current.push(effect);
+        return;
+      }
+      return actual.useEffect(effect, deps);
+    },
+  };
+});
+
 import {
   GeneratedUI,
+  applyStateSnapshot,
   createSubmitRequestHandler,
   sanitizeSpec,
   workBotRegistry,
@@ -567,6 +589,306 @@ describe("GeneratedUI rendering", () => {
     );
     expect(streamingHtml).toContain("Generating interface...");
     expect(streamingHtml).not.toContain("No page came back");
+  });
+
+  test("applies w-full min-w-0 to structural block containers and break-words to Metric labels while keeping inline controls natural width", () => {
+    const spec: Spec = {
+      root: "page",
+      elements: {
+        page: {
+          type: "Page",
+          props: { title: "Layout Guard", subtitle: null },
+          children: ["vstack", "hstack"],
+        },
+        vstack: {
+          type: "Stack",
+          props: { direction: "vertical", gap: "md", align: "start" },
+          children: ["grid", "card", "alert", "progress", "form"],
+        },
+        hstack: {
+          type: "Stack",
+          props: { direction: "horizontal", gap: "sm", align: "center" },
+          children: ["badge", "button"],
+        },
+        grid: {
+          type: "Grid",
+          props: { cols: 3, gap: "md" },
+          children: ["metric"],
+        },
+        metric: {
+          type: "Metric",
+          props: {
+            label: "Average Resolution Turnaround Time",
+            value: 14,
+            hint: "Long explanatory hint",
+            tone: "info",
+          },
+          children: [],
+        },
+        card: {
+          type: "Card",
+          props: { title: "Summary", description: "Long description text" },
+          children: ["table", "bar", "line", "pie", "timeline", "tabs"],
+        },
+        table: {
+          type: "Table",
+          props: {
+            caption: null,
+            columns: [{ key: "name", label: "Name" }],
+            rows: [{ name: "Row A" }],
+            emptyText: null,
+          },
+          children: [],
+        },
+        bar: {
+          type: "BarChart",
+          props: {
+            title: "Bars",
+            data: [{ label: "A", value: 3 }],
+            unit: null,
+          },
+          children: [],
+        },
+        line: {
+          type: "LineChart",
+          props: {
+            title: "Line",
+            data: [{ label: "A", value: 3 }],
+            unit: null,
+          },
+          children: [],
+        },
+        pie: {
+          type: "PieChart",
+          props: { title: "Pie", data: [{ label: "A", value: 3 }], unit: null },
+          children: [],
+        },
+        timeline: {
+          type: "Timeline",
+          props: {
+            items: [
+              { title: "Shipped", subtitle: null, meta: null, tone: "success" },
+            ],
+            emptyText: null,
+          },
+          children: [],
+        },
+        tabs: {
+          type: "Tabs",
+          props: {
+            value: null,
+            defaultValue: "all",
+            tabs: [{ value: "all", label: "All" }],
+          },
+          children: [],
+        },
+        alert: {
+          type: "Alert",
+          props: { title: "Notice", description: "Details", tone: "info" },
+          children: [],
+        },
+        progress: {
+          type: "Progress",
+          props: { label: "Done", value: 50, caption: null },
+          children: [],
+        },
+        form: {
+          type: "Form",
+          props: { title: "Form", description: null },
+          children: [],
+        },
+        badge: {
+          type: "Badge",
+          props: { label: "Active", tone: "success" },
+          children: [],
+        },
+        button: {
+          type: "Button",
+          props: {
+            label: "Click",
+            variant: "default",
+            type: "button",
+            disabled: false,
+          },
+          children: [],
+        },
+      },
+    };
+
+    const html = renderToStaticMarkup(<GeneratedUI spec={spec} />);
+
+    // Structural block containers include w-full and min-w-0.
+    expect(html).toMatch(
+      /data-slot="gen-page"[^>]*class="[^"]*w-full[^"]*min-w-0/,
+    );
+    expect(html).toMatch(
+      /data-slot="gen-stack"[^>]*class="[^"]*w-full[^"]*min-w-0[^"]*flex-col/,
+    );
+    expect(html).toMatch(
+      /data-slot="gen-grid"[^>]*class="[^"]*w-full[^"]*min-w-0/,
+    );
+    expect(html).toMatch(/data-slot="card"[^>]*class="[^"]*w-full[^"]*min-w-0/);
+    expect(html).toMatch(
+      /data-slot="gen-progress"[^>]*class="[^"]*w-full[^"]*min-w-0/,
+    );
+    expect(html).toMatch(
+      /data-slot="alert"[^>]*class="[^"]*w-full[^"]*min-w-0/,
+    );
+    expect(html).toMatch(
+      /data-slot="gen-bar-chart"[^>]*class="[^"]*w-full[^"]*min-w-0/,
+    );
+    expect(html).toMatch(
+      /data-slot="gen-line-chart"[^>]*class="[^"]*w-full[^"]*min-w-0/,
+    );
+    expect(html).toMatch(
+      /data-slot="gen-pie-chart"[^>]*class="[^"]*w-full[^"]*min-w-0/,
+    );
+    expect(html).toMatch(
+      /data-slot="gen-timeline"[^>]*class="[^"]*w-full[^"]*min-w-0/,
+    );
+    expect(html).toMatch(/data-slot="tabs"[^>]*class="[^"]*w-full[^"]*min-w-0/);
+    expect(html).toMatch(
+      /data-slot="gen-form"[^>]*class="[^"]*w-full[^"]*min-w-0/,
+    );
+    expect(html).toMatch(
+      /class="[^"]*w-full[^"]*min-w-0[^"]*rounded-lg border border-border"><div data-slot="table-container"/,
+    );
+
+    // Metric card and CardDescription wrap cleanly with min-w-0 and break-words.
+    expect(html).toMatch(
+      /data-slot="gen-metric"[^>]*class="[^"]*w-full[^"]*min-w-0/,
+    );
+    expect(html).toMatch(
+      /data-slot="card-description"[^>]*class="[^"]*min-w-0[^"]*break-words[^"]*">Average Resolution Turnaround Time/,
+    );
+
+    // Inline controls (Badge, Button) keep natural width without w-full.
+    const badgeTag = html.match(/<span[^>]*data-slot="badge"[^>]*>/)?.[0] ?? "";
+    expect(badgeTag).not.toContain("w-full");
+    const buttonTag =
+      html.match(/<button[^>]*data-slot="button"[^>]*>/)?.[0] ?? "";
+    expect(buttonTag).not.toContain("w-full");
+  });
+
+  test("initializes bound Tabs state to defaultValue so visible-filtered panels render and preserves client-bound keys across spec.state patches", () => {
+    const store = createStateStore({});
+    const spec: Spec = {
+      root: "page",
+      state: {
+        summaryTitle: "Live Queue",
+      },
+      elements: {
+        page: {
+          type: "Page",
+          props: { title: "Request Timeline", subtitle: null },
+          children: ["tabs"],
+        },
+        tabs: {
+          type: "Tabs",
+          props: {
+            value: { $bindState: "/activeTab" },
+            defaultValue: "open",
+            tabs: [
+              { value: "open", label: "Open" },
+              { value: "done", label: "Done" },
+            ],
+          },
+          children: ["openTimeline", "doneTimeline"],
+        },
+        openTimeline: {
+          type: "Timeline",
+          visible: { $state: "/activeTab", eq: "open" },
+          props: {
+            items: [
+              {
+                title: "Open VPN request",
+                subtitle: "Operations",
+                meta: "Today",
+                tone: "warning",
+              },
+            ],
+            emptyText: null,
+          },
+          children: [],
+        },
+        doneTimeline: {
+          type: "Timeline",
+          visible: { $state: "/activeTab", eq: "done" },
+          props: {
+            items: [
+              {
+                title: "Completed audit task",
+                subtitle: "Finance",
+                meta: "Yesterday",
+                tone: "success",
+              },
+            ],
+            emptyText: null,
+          },
+          children: [],
+        },
+      },
+    };
+
+    const capturedEffects: Array<() => void | (() => void)> = [];
+    effectCaptureRef.current = capturedEffects;
+
+    try {
+      // Initial render before effects run: /activeTab is unset, so neither panel is visible yet.
+      const beforeSyncHtml = renderToStaticMarkup(
+        <GeneratedUI spec={spec} store={store} />,
+      );
+      expect(beforeSyncHtml).not.toContain("Open VPN request");
+      expect(beforeSyncHtml).not.toContain("Completed audit task");
+
+      // Simulate React committing child effects (TabsField) before parent effects (GeneratedUI).
+      for (const effect of [...capturedEffects].reverse()) {
+        effect();
+      }
+    } finally {
+      effectCaptureRef.current = null;
+    }
+
+    // TabsField initialized /activeTab and GeneratedUI synced spec.state without clearing /activeTab.
+    expect(store.get("/activeTab")).toBe("open");
+    expect(store.get("/summaryTitle")).toBe("Live Queue");
+
+    const afterSyncHtml = renderToStaticMarkup(
+      <GeneratedUI spec={spec} store={store} />,
+    );
+    expect(afterSyncHtml).toContain("Open VPN request");
+    expect(afterSyncHtml).not.toContain("Completed audit task");
+
+    // Incremental spec.state updates only clear keys removed from spec.state and keep client-bound keys intact.
+    store.update({
+      "/form": { title: "Draft request" },
+      "/submitResult": { status: "success", message: "Submitted" },
+    });
+
+    const appliedKeys = applyStateSnapshot(
+      store,
+      { summaryTitle: "Updated Queue", extraMetric: 7 },
+      new Set(["summaryTitle"]),
+    );
+    expect(store.get("/summaryTitle")).toBe("Updated Queue");
+    expect(store.get("/extraMetric")).toBe(7);
+    expect(store.get("/activeTab")).toBe("open");
+    expect(store.get("/form")).toEqual({ title: "Draft request" });
+    expect(store.get("/submitResult")).toEqual({
+      status: "success",
+      message: "Submitted",
+    });
+
+    // Removing summaryTitle from spec.state clears only summaryTitle, leaving client-bound keys untouched.
+    applyStateSnapshot(store, { extraMetric: 9 }, appliedKeys);
+    expect(store.get("/summaryTitle")).toBeUndefined();
+    expect(store.get("/extraMetric")).toBe(9);
+    expect(store.get("/activeTab")).toBe("open");
+    expect(store.get("/form")).toEqual({ title: "Draft request" });
+    expect(store.get("/submitResult")).toEqual({
+      status: "success",
+      message: "Submitted",
+    });
   });
 });
 
