@@ -62,7 +62,7 @@ export default function Home() {
             size="lg"
             className="w-full sm:w-auto"
           >
-            <Link href="/admin/settings">
+            <Link href="/settings">
               <Settings />
               Settings
             </Link>

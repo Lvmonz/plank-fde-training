@@ -21,7 +21,7 @@ export function Footer() {
             Policies
           </Link>
           <Link
-            href="/admin/settings"
+            href="/settings"
             className="transition-colors hover:text-foreground"
           >
             Settings

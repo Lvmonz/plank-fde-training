@@ -17,6 +17,14 @@ test("SiteHeader renders brand and primary navigation links", () => {
   expect(html).toContain("Policies");
   expect(html).toContain('href="/policies"');
   expect(html).toContain("Settings");
+  expect(html).toContain('href="/settings"');
+  expect(html).not.toContain('href="/admin/settings"');
+});
+
+test("SiteHeader links Settings to /admin/settings when showAdminBadge is true", () => {
+  const html = renderToStaticMarkup(<SiteHeader showAdminBadge />);
+
+  expect(html).toContain("Admin");
   expect(html).toContain('href="/admin/settings"');
   expect(html).not.toContain('href="/settings"');
 });
