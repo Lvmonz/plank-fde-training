@@ -150,6 +150,65 @@ describe("sanitizeSpec", () => {
       inputState.form,
     );
   });
+
+  test("strips watch bindings and non-allowlisted fields, rejects prototype keys, and preserves shared DAG refs at node budget", () => {
+    const poisonedSpec = {
+      root: "root",
+      elements: {
+        root: {
+          type: "Page",
+          props: { title: "Hardened", subtitle: null },
+          children: ["shared", "holder", "__proto__", "constructor"],
+          slots: {
+            __proto__: ["shared"],
+            safeSlot: ["shared"],
+          },
+          watch: {
+            "/form/title": { action: "submit_request", params: { title: "x" } },
+          },
+          arbitraryInjectedField: "drop-me",
+        },
+        shared: {
+          type: "Text",
+          props: { text: "Shared leaf", muted: null, size: null },
+          children: [],
+        },
+        holder: {
+          type: "Stack",
+          props: { direction: "vertical", gap: "sm", align: null },
+          children: ["shared"],
+        },
+      },
+    } as unknown as Spec;
+
+    // Budget of 3 covers root + shared + holder; the DAG ref to `shared` inside `holder` consumes 0 extra nodes.
+    const clean = sanitizeSpec(poisonedSpec, 24, 3);
+    expect(clean).not.toBeNull();
+    expect(clean?.elements.root.children).toEqual(["shared", "holder"]);
+    expect(clean?.elements.holder.children).toEqual(["shared"]);
+    expect("watch" in (clean?.elements.root ?? {})).toBe(false);
+    expect("arbitraryInjectedField" in (clean?.elements.root ?? {})).toBe(
+      false,
+    );
+    expect(Object.keys(clean?.elements.root.slots ?? {})).toEqual(["safeSlot"]);
+
+    // Prototype keys as root or non-plain/typeless elements return null.
+    expect(
+      sanitizeSpec({ root: "__proto__", elements: {} } as unknown as Spec),
+    ).toBeNull();
+    expect(
+      sanitizeSpec({
+        root: "root",
+        elements: { root: [] },
+      } as unknown as Spec),
+    ).toBeNull();
+    expect(
+      sanitizeSpec({
+        root: "root",
+        elements: { root: { props: {} } },
+      } as unknown as Spec),
+    ).toBeNull();
+  });
 });
 
 describe("GeneratedUI rendering", () => {
@@ -444,6 +503,57 @@ describe("GeneratedUI rendering", () => {
     expect(html).toContain("Team");
   });
 
+  test("renders an empty placeholder option for Select when placeholder is null and value is empty, and guards NaN Progress", () => {
+    const spec: Spec = {
+      root: "page",
+      elements: {
+        page: {
+          type: "Page",
+          props: { title: "Edge Controls", subtitle: null },
+          children: ["sel", "prog", "tbl"],
+        },
+        sel: {
+          type: "Select",
+          props: {
+            label: "Priority",
+            value: "",
+            placeholder: null,
+            options: [
+              { label: "Low", value: "low" },
+              { label: "High", value: "high" },
+              null,
+            ],
+            required: true,
+          },
+          children: [],
+        },
+        prog: {
+          type: "Progress",
+          props: { label: "Health", value: Number.NaN, caption: null },
+          children: [],
+        },
+        tbl: {
+          type: "Table",
+          props: {
+            caption: null,
+            columns: [{ key: "title", label: "Title" }, null],
+            rows: [{ title: "Row 1" }],
+            emptyText: null,
+          },
+          children: [],
+        },
+      },
+    };
+
+    const html = renderToStaticMarkup(<GeneratedUI spec={spec} />);
+    expect(html).toMatch(
+      /<option[^>]*value=""[^>]*selected=""[^>]*>Select an option\.\.\.<\/option>/,
+    );
+    expect(html).not.toContain("NaN");
+    expect(html).toContain("0%");
+    expect(html).toContain("Row 1");
+  });
+
   test("renders actionable 'No page came back' fallback when finished with no valid root", () => {
     const emptyHtml = renderToStaticMarkup(
       <GeneratedUI spec={{ root: "", elements: {} }} loading={false} />,
@@ -578,5 +688,68 @@ describe("submit_request action handler", () => {
       status: "error",
       message: "Server busy",
     });
+  });
+
+  test("skips writing stale /submitResult after abort or unmount", async () => {
+    let resolveFetch!: (response: Response) => void;
+    const fetchMock = vi.fn(
+      () =>
+        new Promise<Response>((resolve) => {
+          resolveFetch = resolve;
+        }),
+    );
+
+    const store = createStateStore({});
+    const setState = (
+      updater: (prev: Record<string, unknown>) => Record<string, unknown>,
+    ) => {
+      const next = updater(store.getSnapshot());
+      store.update(
+        Object.fromEntries(
+          Object.entries(next).map(([key, value]) => [`/${key}`, value]),
+        ),
+      );
+    };
+
+    const controller = new AbortController();
+    let active = true;
+    const handler = createSubmitRequestHandler({
+      fetchImpl: fetchMock as unknown as typeof globalThis.fetch,
+      getSignal: () => controller.signal,
+      isActive: () => active,
+    });
+
+    const pending = handler(
+      {
+        title: "Stale submit",
+        details: "Should not overwrite state after unmount.",
+        team: "operations",
+        priority: "medium",
+      },
+      setState,
+      store.getSnapshot(),
+    );
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/requests",
+      expect.objectContaining({ signal: controller.signal }),
+    );
+
+    // Simulate switching preset / unmounting ActionsBridge and clearing store before response returns.
+    active = false;
+    controller.abort();
+    store.update({ "/submitResult": undefined });
+
+    resolveFetch(
+      new Response(
+        JSON.stringify({
+          request: { id: "22222222-2222-4222-8222-222222222222" },
+        }),
+        { status: 201, headers: { "content-type": "application/json" } },
+      ),
+    );
+
+    await pending;
+    expect(store.get("/submitResult")).toBeUndefined();
   });
 });

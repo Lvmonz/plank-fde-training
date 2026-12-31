@@ -107,6 +107,27 @@ describe("Generator workbench and /dashboards page", () => {
     expect(html).toContain("Upstream timeout");
   });
 
+  test("stays in fresh Generate mode when spec has a dangling root element", () => {
+    mockUIStreamState({
+      spec: {
+        root: "missing",
+        elements: {
+          other: {
+            type: "Text",
+            props: { text: "Orphan", muted: null, size: null },
+            children: [],
+          },
+        },
+      },
+      isStreaming: false,
+    });
+
+    const html = renderToStaticMarkup(<Generator />);
+    expect(html).toContain("No page came back");
+    expect(html).toContain("Generate");
+    expect(html).not.toContain("Update View");
+  });
+
   test("buildFollowUpSpec deeply clones elements and live StateStore snapshot", () => {
     const store = createStateStore({
       activeTab: "open",

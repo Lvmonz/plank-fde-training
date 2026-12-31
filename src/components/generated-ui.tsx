@@ -117,6 +117,12 @@ function asArray<T>(value: unknown): T[] {
   return Array.isArray(value) ? (value as T[]) : [];
 }
 
+const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+function isSafeKey(key: string): boolean {
+  return key.length > 0 && !FORBIDDEN_KEYS.has(key);
+}
+
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -125,12 +131,25 @@ function cloneValue<T>(value: T): T {
   return structuredClone(value);
 }
 
+function serializeStateSnapshot(
+  state: Record<string, unknown> | undefined,
+): string | null {
+  if (!state) {
+    return null;
+  }
+  try {
+    return JSON.stringify(state);
+  } catch {
+    return null;
+  }
+}
+
 export function sanitizeSpec(
   spec: Spec | null | undefined,
   maxDepth: number = DEFAULT_MAX_DEPTH,
   maxNodes: number = DEFAULT_MAX_NODES,
 ): Spec | null {
-  if (!spec || typeof spec.root !== "string" || !spec.root) {
+  if (!spec || typeof spec.root !== "string" || !isSafeKey(spec.root)) {
     return null;
   }
   if (!isPlainRecord(spec.elements)) {
@@ -138,43 +157,69 @@ export function sanitizeSpec(
   }
 
   const rawElements = spec.elements as Record<string, UIElement | undefined>;
+  if (!Object.hasOwn(rawElements, spec.root)) {
+    return null;
+  }
   const rootElement = rawElements[spec.root];
-  if (!rootElement || typeof rootElement !== "object") {
+  if (
+    !isPlainRecord(rootElement) ||
+    typeof rootElement.type !== "string" ||
+    rootElement.type.length === 0
+  ) {
     return null;
   }
 
-  const sanitizedElements: Record<string, UIElement> = {};
+  const sanitizedElements: Record<string, UIElement> = Object.create(
+    null,
+  ) as Record<string, UIElement>;
   const depthLimit = Math.max(1, maxDepth);
   const nodeLimit = Math.max(1, maxNodes);
   let remainingNodes = nodeLimit;
+  const ancestors = new Set<string>();
 
-  const visit = (
-    key: string,
-    depth: number,
-    ancestors: Set<string>,
-  ): boolean => {
-    if (remainingNodes <= 0 || depth > depthLimit || ancestors.has(key)) {
+  const visit = (key: string, depth: number): boolean => {
+    if (!isSafeKey(key) || depth > depthLimit || ancestors.has(key)) {
+      return false;
+    }
+
+    if (!Object.hasOwn(rawElements, key)) {
       return false;
     }
 
     const source = rawElements[key];
-    if (!source || typeof source !== "object") {
+    if (
+      !isPlainRecord(source) ||
+      typeof source.type !== "string" ||
+      source.type.length === 0
+    ) {
       return false;
     }
 
-    if (Object.prototype.hasOwnProperty.call(sanitizedElements, key)) {
+    if (Object.hasOwn(sanitizedElements, key)) {
       return true;
     }
 
+    if (remainingNodes <= 0) {
+      return false;
+    }
+
     remainingNodes -= 1;
+    ancestors.add(key);
 
-    const nextAncestors = new Set(ancestors);
-    nextAncestors.add(key);
-
+    // Explicitly allowlist UIElement fields and strip `watch` to prevent silent state-triggered actions.
     const sanitized: UIElement = {
-      ...source,
+      type: source.type,
       props: isPlainRecord(source.props) ? { ...source.props } : {},
     };
+    if (source.visible !== undefined) {
+      sanitized.visible = source.visible as UIElement["visible"];
+    }
+    if (isPlainRecord(source.on)) {
+      sanitized.on = source.on as UIElement["on"];
+    }
+    if (isPlainRecord(source.repeat)) {
+      sanitized.repeat = source.repeat as UIElement["repeat"];
+    }
 
     // Reserve slot in map before recursing so shared DAG refs do not double-count.
     sanitizedElements[key] = sanitized;
@@ -185,16 +230,19 @@ export function sanitizeSpec(
       if (typeof childKey !== "string") {
         continue;
       }
-      if (visit(childKey, depth + 1, nextAncestors)) {
+      if (visit(childKey, depth + 1)) {
         safeChildren.push(childKey);
       }
     }
     sanitized.children = safeChildren;
 
     if (isPlainRecord(source.slots)) {
-      const safeSlots: Record<string, string[]> = {};
+      const safeSlots: Record<string, string[]> = Object.create(null) as Record<
+        string,
+        string[]
+      >;
       for (const [slotName, slotKeys] of Object.entries(source.slots)) {
-        if (!Array.isArray(slotKeys)) {
+        if (!isSafeKey(slotName) || !Array.isArray(slotKeys)) {
           continue;
         }
         const safeSlotKeys: string[] = [];
@@ -202,27 +250,26 @@ export function sanitizeSpec(
           if (typeof childKey !== "string") {
             continue;
           }
-          if (visit(childKey, depth + 1, nextAncestors)) {
+          if (visit(childKey, depth + 1)) {
             safeSlotKeys.push(childKey);
           }
         }
         safeSlots[slotName] = safeSlotKeys;
       }
-      sanitized.slots = safeSlots;
-    } else if ("slots" in sanitized) {
-      delete sanitized.slots;
+      sanitized.slots = { ...safeSlots };
     }
 
+    ancestors.delete(key);
     return true;
   };
 
-  if (!visit(spec.root, 1, new Set())) {
+  if (!visit(spec.root, 1)) {
     return null;
   }
 
   const nextSpec: Spec = {
     root: spec.root,
-    elements: sanitizedElements,
+    elements: { ...sanitizedElements },
   };
 
   if (isPlainRecord(spec.state)) {
@@ -241,6 +288,8 @@ export interface SubmitRequestResult {
 interface SubmitRequestActionOptions {
   fetchImpl?: typeof globalThis.fetch;
   inFlightRef?: { current: boolean };
+  getSignal?: () => AbortSignal | undefined;
+  isActive?: () => boolean;
 }
 
 function readFormFallback(
@@ -273,7 +322,14 @@ export function createSubmitRequestHandler(
     }
     lockRef.current = true;
 
+    const signal = options.getSignal?.();
+    const canWrite = () =>
+      (options.isActive ? options.isActive() : true) && !signal?.aborted;
+
     const writeResult = (result: SubmitRequestResult) => {
+      if (!canWrite()) {
+        return;
+      }
       setState((prev) => ({
         ...prev,
         submitResult: result,
@@ -310,7 +366,12 @@ export function createSubmitRequestHandler(
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(parsed.data),
+        ...(signal ? { signal } : {}),
       });
+
+      if (!canWrite()) {
+        return;
+      }
 
       let payload: unknown = null;
       try {
@@ -357,6 +418,9 @@ export function createSubmitRequestHandler(
         ...(requestId ? { requestId } : {}),
       });
     } catch (error) {
+      if (!canWrite()) {
+        return;
+      }
       const message =
         error instanceof Error && error.message
           ? error.message
@@ -412,24 +476,31 @@ function TabsField({
   onChangeEvent: () => void;
   children?: React.ReactNode;
 }) {
+  const safeTabs = tabs.filter(
+    (tab): tab is { value: string; label: string } =>
+      isPlainRecord(tab) &&
+      typeof tab.value === "string" &&
+      typeof tab.label === "string",
+  );
+  const hasBinding = Boolean(bindingPath);
   const [boundValue, setBoundValue] = useBoundProp<string | null>(
     value ?? undefined,
-    bindingPath,
+    hasBinding ? bindingPath : undefined,
   );
-  const fallbackValue = defaultValue ?? tabs[0]?.value ?? "";
-  const [uncontrolledValue, setUncontrolledValue] =
-    React.useState<string>(fallbackValue);
+  const fallbackValue = defaultValue ?? safeTabs[0]?.value ?? "";
+  const [uncontrolledValue, setUncontrolledValue] = React.useState<string>(
+    value ?? fallbackValue,
+  );
 
-  const activeValue =
-    bindingPath !== undefined
-      ? (boundValue ?? fallbackValue)
-      : (value ?? uncontrolledValue);
+  const activeValue = hasBinding
+    ? (boundValue ?? fallbackValue)
+    : uncontrolledValue || fallbackValue;
 
   return (
     <Tabs
       value={activeValue}
       onValueChange={(next) => {
-        if (bindingPath) {
+        if (hasBinding) {
           setBoundValue(next);
         } else {
           setUncontrolledValue(next);
@@ -438,9 +509,9 @@ function TabsField({
       }}
       className="w-full"
     >
-      {tabs.length > 0 ? (
+      {safeTabs.length > 0 ? (
         <TabsList className="flex-wrap">
-          {tabs.map((tab) => (
+          {safeTabs.map((tab) => (
             <TabsTrigger key={tab.value} value={tab.value}>
               {tab.label}
             </TabsTrigger>
@@ -574,13 +645,23 @@ function SelectField({
   bindingPath: string | undefined;
 }) {
   const id = React.useId();
+  const safeOptions = options.filter(
+    (option): option is { label: string; value: string } =>
+      isPlainRecord(option) &&
+      typeof option.value === "string" &&
+      typeof option.label === "string",
+  );
+  const hasBinding = Boolean(bindingPath);
   const [boundValue, setBoundValue] = useBoundProp<string | null>(
     value ?? undefined,
-    bindingPath,
+    hasBinding ? bindingPath : undefined,
   );
   const [localValue, setLocalValue] = React.useState<string>(value ?? "");
-  const currentValue =
-    bindingPath !== undefined ? (boundValue ?? "") : localValue;
+  const currentValue = hasBinding ? (boundValue ?? "") : localValue;
+  const hasMatchingOption = safeOptions.some(
+    (option) => option.value === currentValue,
+  );
+  const showEmptyOption = Boolean(placeholder) || !hasMatchingOption;
 
   return (
     <div className="space-y-1.5">
@@ -599,17 +680,19 @@ function SelectField({
         required={Boolean(required)}
         onChange={(event) => {
           const next = event.target.value;
-          if (bindingPath) {
+          if (hasBinding) {
             setBoundValue(next);
           } else {
             setLocalValue(next);
           }
         }}
       >
-        {placeholder ? (
-          <NativeSelectOption value="">{placeholder}</NativeSelectOption>
+        {showEmptyOption ? (
+          <NativeSelectOption value="">
+            {placeholder || "Select an option..."}
+          </NativeSelectOption>
         ) : null}
-        {options.map((option) => (
+        {safeOptions.map((option) => (
           <NativeSelectOption key={option.value} value={option.value}>
             {option.label}
           </NativeSelectOption>
@@ -824,7 +907,10 @@ const {
     },
 
     Progress: ({ props }) => {
-      const numeric = typeof props.value === "number" ? props.value : 0;
+      const numeric =
+        typeof props.value === "number" && Number.isFinite(props.value)
+          ? props.value
+          : 0;
       const clamped = Math.max(0, Math.min(100, numeric));
       return (
         <div data-slot="gen-progress" className="space-y-1.5">
@@ -872,7 +958,14 @@ const {
     },
 
     Table: ({ props }) => {
-      const columns = asArray<{ key: string; label: string }>(props.columns);
+      const columns = asArray<{ key: string; label: string }>(
+        props.columns,
+      ).filter(
+        (column): column is { key: string; label: string } =>
+          isPlainRecord(column) &&
+          typeof column.key === "string" &&
+          typeof column.label === "string",
+      );
       const rows = asArray<Record<string, string | number | boolean | null>>(
         props.rows,
       );
@@ -1353,15 +1446,15 @@ function applyStateSnapshot(
   nextState: Record<string, unknown> | undefined,
 ): void {
   const prev = store.getSnapshot();
-  const clonedNext = nextState ? cloneValue(nextState) : {};
+  const target = nextState ?? {};
   const updates: Record<string, unknown> = {};
 
   for (const key of Object.keys(prev)) {
-    if (!(key in clonedNext)) {
+    if (!Object.hasOwn(target, key)) {
       updates[`/${key}`] = undefined;
     }
   }
-  for (const [key, value] of Object.entries(clonedNext)) {
+  for (const [key, value] of Object.entries(target)) {
     updates[`/${key}`] = value;
   }
 
@@ -1372,10 +1465,35 @@ function applyStateSnapshot(
 
 function ActionsBridge({ children }: { children: React.ReactNode }) {
   const { update, getSnapshot } = useStateStore();
-  const [submitHandler] = React.useState(() => createSubmitRequestHandler());
+  const isMountedRef = React.useRef(true);
+  const abortControllerRef = React.useRef<AbortController | null>(null);
+  const submitHandlerRef = React.useRef<ReturnType<
+    typeof createSubmitRequestHandler
+  > | null>(null);
+
+  React.useEffect(() => {
+    isMountedRef.current = true;
+    submitHandlerRef.current = createSubmitRequestHandler({
+      getSignal: () => {
+        abortControllerRef.current?.abort();
+        const controller = new AbortController();
+        abortControllerRef.current = controller;
+        return controller.signal;
+      },
+      isActive: () => isMountedRef.current,
+    });
+    return () => {
+      isMountedRef.current = false;
+      abortControllerRef.current?.abort();
+      abortControllerRef.current = null;
+    };
+  }, []);
 
   const actionHandlers = React.useMemo(() => {
     const setState: SetState = (updater) => {
+      if (!isMountedRef.current) {
+        return;
+      }
       const prev = getSnapshot();
       const next = updater(prev);
       const updates: Record<string, unknown> = {};
@@ -1396,7 +1514,11 @@ function ActionsBridge({ children }: { children: React.ReactNode }) {
 
     return {
       submit_request: async (params: Record<string, unknown>) => {
-        await submitHandler(
+        const handler = submitHandlerRef.current;
+        if (!handler) {
+          return;
+        }
+        await handler(
           params as {
             title?: string | null;
             details?: string | null;
@@ -1408,7 +1530,7 @@ function ActionsBridge({ children }: { children: React.ReactNode }) {
         );
       },
     };
-  }, [getSnapshot, submitHandler, update]);
+  }, [getSnapshot, update]);
 
   return <ActionProvider handlers={actionHandlers}>{children}</ActionProvider>;
 }
@@ -1420,7 +1542,7 @@ export interface GeneratedUIProps {
   onRetry?: () => void;
 }
 
-export function GeneratedUI({
+export const GeneratedUI = React.memo(function GeneratedUI({
   spec,
   loading = false,
   store: externalStore,
@@ -1433,19 +1555,20 @@ export function GeneratedUI({
 
   const sanitizedSpec = React.useMemo(() => sanitizeSpec(spec), [spec]);
 
-  const lastSpecStateRef = React.useRef<Record<string, unknown> | undefined>(
-    undefined,
-  );
+  const lastSpecStateKeyRef = React.useRef<string | null>(null);
   React.useEffect(() => {
-    if (!sanitizedSpec?.state) {
+    const nextStateKey = serializeStateSnapshot(sanitizedSpec?.state);
+    if (nextStateKey === lastSpecStateKeyRef.current) {
       return;
     }
-    if (spec?.state === lastSpecStateRef.current) {
-      return;
+    const hadPreviousState = lastSpecStateKeyRef.current !== null;
+    lastSpecStateKeyRef.current = nextStateKey;
+    if (sanitizedSpec?.state) {
+      applyStateSnapshot(activeStore, sanitizedSpec.state);
+    } else if (hadPreviousState && sanitizedSpec) {
+      applyStateSnapshot(activeStore, undefined);
     }
-    lastSpecStateRef.current = spec?.state;
-    applyStateSnapshot(activeStore, sanitizedSpec.state);
-  }, [activeStore, sanitizedSpec, spec?.state]);
+  }, [activeStore, sanitizedSpec]);
 
   if (!sanitizedSpec) {
     if (loading) {
@@ -1501,4 +1624,4 @@ export function GeneratedUI({
       </VisibilityProvider>
     </StateProvider>
   );
-}
+});

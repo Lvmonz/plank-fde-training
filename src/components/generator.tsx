@@ -54,12 +54,26 @@ export const DASHBOARD_PRESETS: readonly DashboardPreset[] = [
 ] as const;
 
 function hasUsableSpec(spec: Spec | null): spec is Spec {
+  if (!spec || typeof spec.root !== "string" || spec.root.length === 0) {
+    return false;
+  }
+  if (
+    !spec.elements ||
+    typeof spec.elements !== "object" ||
+    Array.isArray(spec.elements)
+  ) {
+    return false;
+  }
+  if (!Object.hasOwn(spec.elements, spec.root)) {
+    return false;
+  }
+  const rootElement = spec.elements[spec.root];
   return Boolean(
-    spec &&
-    typeof spec.root === "string" &&
-    spec.root.length > 0 &&
-    spec.elements &&
-    Object.keys(spec.elements).length > 0,
+    rootElement &&
+    typeof rootElement === "object" &&
+    !Array.isArray(rootElement) &&
+    typeof rootElement.type === "string" &&
+    rootElement.type.length > 0,
   );
 }
 
@@ -116,19 +130,27 @@ function GeneratorWorkbench({
 
   const [hasSubmitted, setHasSubmitted] = React.useState(false);
   const [lastPrompt, setLastPrompt] = React.useState("");
+  const retryContextRef = React.useRef({ prompt, lastPrompt, isStreaming });
+
+  React.useEffect(() => {
+    retryContextRef.current = { prompt, lastPrompt, isStreaming };
+  }, [isStreaming, lastPrompt, prompt]);
 
   const canFollowUp = hasUsableSpec(spec);
 
-  const runFreshGeneration = async (nextPrompt: string) => {
-    const trimmed = nextPrompt.trim();
-    if (!trimmed) {
-      return;
-    }
-    clearStore(store);
-    setHasSubmitted(true);
-    setLastPrompt(trimmed);
-    await send(trimmed);
-  };
+  const runFreshGeneration = React.useCallback(
+    async (nextPrompt: string) => {
+      const trimmed = nextPrompt.trim();
+      if (!trimmed) {
+        return;
+      }
+      clearStore(store);
+      setHasSubmitted(true);
+      setLastPrompt(trimmed);
+      await send(trimmed);
+    },
+    [send, store],
+  );
 
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -165,13 +187,14 @@ function GeneratorWorkbench({
     onAbortAndReset();
   };
 
-  const handleRetry = () => {
-    const retryPrompt = lastPrompt || prompt.trim();
-    if (!retryPrompt || isStreaming) {
+  const handleRetry = React.useCallback(() => {
+    const current = retryContextRef.current;
+    const retryPrompt = current.lastPrompt || current.prompt.trim();
+    if (!retryPrompt || current.isStreaming) {
       return;
     }
     void runFreshGeneration(retryPrompt);
-  };
+  }, [runFreshGeneration]);
 
   return (
     <div data-slot="generator" className="space-y-6">

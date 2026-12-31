@@ -256,6 +256,33 @@ describe("/api/generate route handler", () => {
     expect(extractSystemText(mockModel.doStreamCalls[1])).not.toContain(
       "CURRENT SPEC",
     );
+
+    const oversizedElements: Record<
+      string,
+      { type: string; props: Record<string, unknown>; children: string[] }
+    > = {};
+    for (let i = 0; i < 251; i += 1) {
+      oversizedElements[`n${i}`] = { type: "Text", props: {}, children: [] };
+    }
+    const oversizedResponse = await POST(
+      buildPostRequest(
+        JSON.stringify({
+          prompt: "Fresh view after oversized context",
+          currentSpec: { root: "", elements: {} },
+          context: {
+            previousSpec: {
+              root: "n0",
+              elements: oversizedElements,
+            },
+          },
+        }),
+      ),
+    );
+    expect(oversizedResponse.status).toBe(200);
+    await oversizedResponse.text();
+    expect(extractSystemText(mockModel.doStreamCalls[2])).not.toContain(
+      "CURRENT SPEC",
+    );
   });
 
   test("POST strips accidental Markdown code fences and stray prose across streamed chunks", async () => {
