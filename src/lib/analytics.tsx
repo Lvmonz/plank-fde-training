@@ -36,7 +36,7 @@ export async function track(
     timestamp: new Date().toISOString(),
   };
 
-  after(async () => {
+  const sendTask = async () => {
     try {
       await fetch(endpoint, {
         method: "POST",
@@ -48,7 +48,13 @@ export async function track(
     } catch {
       // Analytics is best-effort and must never fail application requests.
     }
-  });
+  };
+
+  try {
+    after(sendTask);
+  } catch {
+    await sendTask();
+  }
 }
 
 export async function Track({ event, properties }: TrackProps) {
