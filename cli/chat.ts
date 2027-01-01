@@ -4,6 +4,8 @@ import { createInterface } from "node:readline/promises";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
+import { aiModel } from "../src/lib/chat";
+import { investigate, type InvestigateOptions } from "../src/lib/investigate";
 import {
   anthropic,
   openai,
@@ -45,24 +47,38 @@ export interface RunChatOptions {
   readonly providers?: Record<ProviderName, Provider>;
   readonly tools?: readonly Tool[];
   readonly researchOptions?: ResearchOptions;
+  readonly investigateOptions?: InvestigateOptions;
   readonly io?: ChatIo;
 }
 
 const ANSI_DIM = "\x1b[2m";
 const ANSI_RESET = "\x1b[0m";
+const MAX_INVESTIGATE_TOOL_INPUT_CHARS = 160;
 
-export function formatToolCallEcho(call: ToolCallRecord): string {
-  let serializedInput: string;
-  if (typeof call.input === "string") {
-    serializedInput = call.input;
-  } else {
-    try {
-      serializedInput = JSON.stringify(call.input);
-    } catch {
-      serializedInput = String(call.input);
-    }
+function serializeToolInput(input: unknown): string {
+  if (typeof input === "string") {
+    return input;
+  }
+  try {
+    return JSON.stringify(input) ?? String(input);
+  } catch {
+    return String(input);
+  }
+}
+
+export function formatToolCallEcho(
+  call: ToolCallRecord,
+  maxInputChars?: number,
+): string {
+  let serializedInput = serializeToolInput(call.input);
+  if (maxInputChars !== undefined && serializedInput.length > maxInputChars) {
+    serializedInput = `${serializedInput.slice(0, maxInputChars - 3)}...`;
   }
   return `${ANSI_DIM}[tool] ${call.name}(${serializedInput})${ANSI_RESET}`;
+}
+
+export function formatInvestigateThought(text: string): string {
+  return `${ANSI_DIM}[thought] ${text}${ANSI_RESET}`;
 }
 
 function isProviderName(value: string): value is ProviderName {
@@ -93,6 +109,7 @@ export function formatSlashHelp(): string {
     "  /model [provider] [model]  List available models/prices, or switch provider/model",
     "  /system [text]             Show or replace the current system prompt",
     "  /research <question>       Run 4-step cited research across policies and web",
+    "  /investigate <question>    Run ReAct ticket investigation across policies and web",
     "  /cost                      Show cumulative tokens, USD cost, and unpriced models",
     "  /help                      Show this help message",
     "  /exit                      Exit the chat session",
@@ -256,6 +273,7 @@ export async function handleSlashCommand(
   output: NodeJS.WritableStream,
   errorOutput: NodeJS.WritableStream,
   researchOptions?: ResearchOptions,
+  investigateOptions?: InvestigateOptions,
 ): Promise<SlashCommandOutcome> {
   const trimmed = line.trim();
   const spaceIndex = trimmed.search(/\s/);
@@ -329,6 +347,46 @@ export async function handleSlashCommand(
         if (wroteText && lastChar !== "\n") {
           output.write("\n");
         }
+        const message = error instanceof Error ? error.message : String(error);
+        errorOutput.write(`Error: ${message}\n`);
+      }
+
+      return "continue";
+    }
+
+    case "/investigate": {
+      if (!rest) {
+        errorOutput.write("Usage: /investigate <question>\n");
+        return "continue";
+      }
+
+      try {
+        const model =
+          investigateOptions?.model ??
+          aiModel(session.provider.name, session.model);
+        const result = await investigate(rest, {
+          ...investigateOptions,
+          model,
+          on: {
+            thought(text) {
+              investigateOptions?.on?.thought?.(text);
+              output.write(`${formatInvestigateThought(text)}\n`);
+            },
+            tool(call) {
+              investigateOptions?.on?.tool?.(call);
+              output.write(
+                `${formatToolCallEcho(call, MAX_INVESTIGATE_TOOL_INPUT_CHARS)}\n`,
+              );
+            },
+          },
+        });
+
+        session.record(session.model, result.usage, session.provider);
+        output.write(`\n${result.report}\n`);
+        output.write(
+          `${ANSI_DIM}Investigation (${result.stopped}, ${result.steps} steps, ${result.findings.length} findings): ${result.usage.inputTokens} in / ${result.usage.outputTokens} out ($${result.dollars.toFixed(6)})${ANSI_RESET}\n`,
+        );
+      } catch (error: unknown) {
         const message = error instanceof Error ? error.message : String(error);
         errorOutput.write(`Error: ${message}\n`);
       }
@@ -448,6 +506,7 @@ export async function runChat(options: RunChatOptions = {}): Promise<void> {
           io.output,
           io.errorOutput,
           options.researchOptions,
+          options.investigateOptions,
         );
         if (outcome === "exit") {
           break;
