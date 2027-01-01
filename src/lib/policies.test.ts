@@ -10,6 +10,7 @@ import {
   isValidPolicySlug,
   listPolicies,
   parsePolicyDocument,
+  searchPolicies,
 } from "@/lib/policies";
 import { TEAMS } from "@/lib/requests";
 
@@ -200,5 +201,44 @@ updatedAt: "2026-04-01"
 Body`,
       ),
     ).toThrow(ZodError);
+  });
+
+  test("searchPolicies ranks refunds first for singular and plural queries and returns $200 rule lines", async () => {
+    const singularResults = await searchPolicies(
+      "Can a support agent approve a $250 refund alone?",
+    );
+    expect(singularResults.length).toBeGreaterThan(0);
+    expect(singularResults[0].slug).toBe("refunds");
+    expect(
+      singularResults[0].matches.some((line) => line.includes("$200")),
+    ).toBe(true);
+
+    const pluralResults = await searchPolicies("refunds");
+    expect(pluralResults.length).toBeGreaterThan(0);
+    expect(pluralResults[0].slug).toBe("refunds");
+    expect(pluralResults[0].score).toBe(pluralResults[0].matches.length + 3);
+    expect(
+      pluralResults[0].matches.some(
+        (line) => line.includes("$200") && /\brefund\b/i.test(line),
+      ),
+    ).toBe(true);
+
+    // Descending score ordering
+    for (let i = 0; i < singularResults.length - 1; i += 1) {
+      expect(singularResults[i].score).toBeGreaterThanOrEqual(
+        singularResults[i + 1].score,
+      );
+    }
+  });
+
+  test("searchPolicies excludes zero-score policies and handles empty or stop-word-only queries", async () => {
+    expect(await searchPolicies("")).toEqual([]);
+    expect(await searchPolicies("   ?!.,  ")).toEqual([]);
+    expect(await searchPolicies("zzzznonexistenttoken12345")).toEqual([]);
+
+    // Raw-word fallback when all tokens are stop words
+    const stopWordFallback = await searchPolicies("the");
+    expect(stopWordFallback.length).toBeGreaterThan(0);
+    expect(stopWordFallback.every((match) => match.score > 0)).toBe(true);
   });
 });
