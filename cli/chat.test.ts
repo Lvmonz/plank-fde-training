@@ -1,7 +1,13 @@
 import { PassThrough } from "node:stream";
+import { MockLanguageModelV4 } from "ai/test";
 import { describe, expect, it } from "vitest";
 
-import { formatToolCallEcho, parseChatArgs, runChat } from "./chat";
+import {
+  formatInvestigateThought,
+  formatToolCallEcho,
+  parseChatArgs,
+  runChat,
+} from "./chat";
 import type {
   Completion,
   Model,
@@ -11,6 +17,64 @@ import type {
   Usage,
 } from "../src/lib/providers";
 import { WORKBOT_SYSTEM_PROMPT } from "../src/lib/system-prompt";
+
+type DoGenerateFn = MockLanguageModelV4["doGenerate"];
+type LanguageModelV4GenerateResult = Awaited<ReturnType<DoGenerateFn>>;
+type LanguageModelV4Content = LanguageModelV4GenerateResult["content"][number];
+
+function makeAgentResult(
+  content: LanguageModelV4Content[],
+  options?: {
+    finishReason?: "stop" | "tool-calls";
+    inputTokens?: number;
+    outputTokens?: number;
+  },
+): LanguageModelV4GenerateResult {
+  const inputTotal = options?.inputTokens ?? 200;
+  const outputTotal = options?.outputTokens ?? 80;
+
+  return {
+    content,
+    finishReason: {
+      unified: options?.finishReason ?? "stop",
+      raw: options?.finishReason ?? "stop",
+    },
+    usage: {
+      inputTokens: {
+        total: inputTotal,
+        noCache: inputTotal,
+        cacheRead: 0,
+        cacheWrite: 0,
+      },
+      outputTokens: {
+        total: outputTotal,
+        text: outputTotal,
+        reasoning: 0,
+      },
+    },
+    warnings: [],
+  };
+}
+
+function createScriptedAgentModel(
+  steps: Array<
+    () => Promise<LanguageModelV4GenerateResult> | LanguageModelV4GenerateResult
+  >,
+  modelId = "claude-sonnet-5-5",
+): MockLanguageModelV4 {
+  let index = 0;
+  return new MockLanguageModelV4({
+    modelId,
+    doGenerate: async () => {
+      const handler = steps[index];
+      if (!handler) {
+        throw new Error(`Unexpected doGenerate call #${index + 1}`);
+      }
+      index += 1;
+      return handler();
+    },
+  });
+}
 
 interface ScriptedTurn {
   readonly chunks?: readonly string[];
@@ -243,6 +307,7 @@ describe("runChat", () => {
     expect(stdout).toContain("Unpriced models: custom/experimental-1\n");
     expect(stdout).toContain("/model [provider] [model]");
     expect(stdout).toContain("/research <question>");
+    expect(stdout).toContain("/investigate <question>");
 
     // /exit stopped processing before final line
     expect(ant.calls).toHaveLength(2);
@@ -472,6 +537,210 @@ describe("runChat", () => {
     expect(getStderr()).toContain("bad json 2");
     expect(getStdout()).toContain("Recovered after failed research\n");
     expect(ant.calls[2].messages).toEqual([
+      { role: "user", content: "After failure" },
+    ]);
+  });
+
+  it("safely serializes undefined tool inputs and truncates long tool inputs to 160 chars", () => {
+    const undefinedCall: ToolCallRecord = {
+      name: "weird_tool",
+      input: undefined,
+      result: "Error",
+      isError: true,
+    };
+    expect(formatToolCallEcho(undefinedCall, 160)).toBe(
+      "\x1b[2m[tool] weird_tool(undefined)\x1b[0m",
+    );
+
+    const longReport = "A".repeat(260);
+    const writeReportCall: ToolCallRecord = {
+      name: "write_report",
+      input: { report: longReport },
+      result: longReport,
+      isError: false,
+    };
+    const formatted = formatToolCallEcho(writeReportCall, 160);
+    const prefix = "\x1b[2m[tool] write_report(";
+    const suffix = ")\x1b[0m";
+    expect(formatted.startsWith(prefix)).toBe(true);
+    expect(formatted.endsWith(suffix)).toBe(true);
+    const inner = formatted.slice(prefix.length, -suffix.length);
+    expect(inner).toHaveLength(160);
+    expect(inner.endsWith("...")).toBe(true);
+    expect(formatInvestigateThought("Checking refunds policy.")).toBe(
+      "\x1b[2m[thought] Checking refunds policy.\x1b[0m",
+    );
+  });
+
+  it("executes /investigate, streams thoughts and truncated tool calls, records usage in /cost, and keeps chat history clean", async () => {
+    const longReport =
+      "No. Under the Customer Refunds and Credits Policy (refunds), a Support agent may only self-approve single customer refunds up to $200. A $250 refund falls in the $200.01 to $1,000 tier and must be escalated to a Support Manager before funds are issued.";
+    const agentModel = createScriptedAgentModel([
+      () =>
+        makeAgentResult(
+          [
+            {
+              type: "text",
+              text: "Searching internal policies for refund approval limits.",
+            },
+            {
+              type: "tool-call",
+              toolCallId: "inv_search",
+              toolName: "search_knowledge_base",
+              input: JSON.stringify({ query: "refund approval limit" }),
+            },
+          ],
+          { finishReason: "tool-calls", inputTokens: 1_000, outputTokens: 200 },
+        ),
+      () =>
+        makeAgentResult(
+          [
+            {
+              type: "text",
+              text: "Reading the refunds policy to verify exact thresholds.",
+            },
+            {
+              type: "tool-call",
+              toolCallId: "inv_read",
+              toolName: "read_policy",
+              input: JSON.stringify({ slug: "refunds" }),
+            },
+          ],
+          { finishReason: "tool-calls", inputTokens: 1_500, outputTokens: 300 },
+        ),
+      () =>
+        makeAgentResult(
+          [
+            {
+              type: "text",
+              text: "Recording the verified $200 self-approval cap.",
+            },
+            {
+              type: "tool-call",
+              toolCallId: "inv_save",
+              toolName: "save_finding",
+              input: JSON.stringify({
+                text: "Support agents can approve up to $200 alone; $200.01-$1,000 requires Support Manager.",
+                source: "refunds (Customer Refunds and Credits Policy)",
+              }),
+            },
+          ],
+          { finishReason: "tool-calls", inputTokens: 2_000, outputTokens: 400 },
+        ),
+      () =>
+        makeAgentResult(
+          [
+            {
+              type: "text",
+              text: "Submitting the final report with policy citations.",
+            },
+            {
+              type: "tool-call",
+              toolCallId: "inv_report",
+              toolName: "write_report",
+              input: JSON.stringify({ report: longReport }),
+            },
+          ],
+          { finishReason: "tool-calls", inputTokens: 2_500, outputTokens: 500 },
+        ),
+    ]);
+
+    const ant = createScriptedProvider({
+      name: "anthropic",
+      models: [{ id: "claude-sonnet-5-5", price: { input: 2, output: 10 } }],
+      turns: [
+        {
+          chunks: ["Follow-up chat reply"],
+          usage: { inputTokens: 100, outputTokens: 50 },
+        },
+      ],
+    });
+    const oai = createScriptedProvider({
+      name: "openai",
+      models: [{ id: "gpt-5.4", price: { input: 2.5, output: 15 } }],
+    });
+
+    const { io, getStdout, getStderr } = createMemoryIo(
+      [
+        "/investigate",
+        "/investigate Can a support agent approve a $250 refund alone?",
+        "/cost",
+        "Normal follow-up",
+      ],
+      false,
+    );
+
+    await runChat({
+      argv: [],
+      providers: { anthropic: ant.provider, openai: oai.provider },
+      investigateOptions: { model: agentModel, braveSearchKey: "" },
+      io,
+    });
+
+    const stdout = getStdout();
+    expect(getStderr()).toContain("Usage: /investigate <question>\n");
+    expect(stdout).toContain(
+      "[thought] Searching internal policies for refund approval limits.",
+    );
+    expect(stdout).toContain(
+      '[tool] search_knowledge_base({"query":"refund approval limit"})',
+    );
+    expect(stdout).toContain('[tool] read_policy({"slug":"refunds"})');
+    expect(stdout).toContain("[tool] write_report(");
+    // Final report printed once in full, while write_report tool echo is truncated.
+    expect(stdout.split(longReport)).toHaveLength(2);
+    expect(stdout).toContain(
+      "Investigation (answered, 4 steps, 1 findings): 7000 in / 1400 out",
+    );
+    // /cost reflects 7000 in / 1400 out at $2/$10 per 1M = $0.028000
+    expect(stdout).toContain("Input tokens: 7000\n");
+    expect(stdout).toContain("Output tokens: 1400\n");
+    expect(stdout).toContain("Cost (USD): $0.028000\n");
+
+    // Subsequent chat turn contains only the normal follow-up message
+    expect(ant.calls).toHaveLength(1);
+    expect(ant.calls[0].messages).toEqual([
+      { role: "user", content: "Normal follow-up" },
+    ]);
+  });
+
+  it("reports /investigate errors to stderr without breaking the chat loop", async () => {
+    const failingModel = createScriptedAgentModel([
+      () => {
+        throw new Error("upstream investigation failure");
+      },
+    ]);
+
+    const ant = createScriptedProvider({
+      name: "anthropic",
+      models: [{ id: "claude-sonnet-5-5", price: { input: 2, output: 10 } }],
+      turns: [
+        {
+          chunks: ["Recovered after failed investigation"],
+          usage: { inputTokens: 30, outputTokens: 15 },
+        },
+      ],
+    });
+    const oai = createScriptedProvider({
+      name: "openai",
+      models: [{ id: "gpt-5.4", price: { input: 2.5, output: 15 } }],
+    });
+
+    const { io, getStdout, getStderr } = createMemoryIo(
+      ["/investigate Trigger failure", "After failure"],
+      false,
+    );
+
+    await runChat({
+      argv: [],
+      providers: { anthropic: ant.provider, openai: oai.provider },
+      investigateOptions: { model: failingModel, braveSearchKey: "" },
+      io,
+    });
+
+    expect(getStderr()).toContain("Error: upstream investigation failure\n");
+    expect(getStdout()).toContain("Recovered after failed investigation\n");
+    expect(ant.calls[0].messages).toEqual([
       { role: "user", content: "After failure" },
     ]);
   });
