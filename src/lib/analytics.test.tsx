@@ -168,4 +168,37 @@ describe("analytics", () => {
       properties: { source: "new_page" },
     });
   });
+
+  test("falls back to sending inline when after() throws outside a request scope", async () => {
+    process.env.POSTHOG_KEY = "phc_test_key";
+
+    cookiesMock.mockRejectedValue(
+      new Error("cookies was called outside a request scope"),
+    );
+    afterMock.mockImplementation(() => {
+      throw new Error("after was called outside a request scope");
+    });
+    fetchMock.mockResolvedValue(new Response(null, { status: 200 }));
+
+    await track("request_submitted", {
+      requestId: "55555555-5555-4555-8555-555555555555",
+      team: "operations",
+      priority: "high",
+      channel: "api",
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [, init] = fetchMock.mock.calls[0] ?? [];
+    const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    expect(body).toMatchObject({
+      event: "request_submitted",
+      distinct_id: "anonymous",
+      properties: {
+        requestId: "55555555-5555-4555-8555-555555555555",
+        team: "operations",
+        priority: "high",
+        channel: "api",
+      },
+    });
+  });
 });
