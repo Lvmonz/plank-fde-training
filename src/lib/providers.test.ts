@@ -10,6 +10,7 @@ import {
   anthropic,
   MAX_TOOL_ROUNDS,
   openai,
+  priceOf,
   runTool,
   type ToolCallRecord,
 } from "@/lib/providers";
@@ -1519,6 +1520,46 @@ describe("providers", () => {
       expect(onTool).not.toHaveBeenCalled();
       expect(captured).toHaveLength(1);
       expect(usage).toEqual({ inputTokens: 60, outputTokens: 15 });
+    });
+  });
+
+  describe("priceOf", () => {
+    it("looks up prices across Anthropic and OpenAI catalogs and strips leading models/ prefix", () => {
+      expect(priceOf("claude-sonnet-5-5")).toEqual({ input: 2, output: 10 });
+      expect(priceOf("gpt-5.4-mini")).toEqual({ input: 0.75, output: 4.5 });
+      expect(priceOf("models/gemini-3.8-flash")).toEqual({
+        input: 0.75,
+        output: 3.75,
+      });
+      expect(priceOf("  models/deepseek/deepseek-v4.1-flash  ")).toEqual({
+        input: 0.05,
+        output: 0.24,
+      });
+      expect(priceOf("unknown-model")).toBeUndefined();
+      expect(priceOf("   ")).toBeUndefined();
+    });
+
+    it("resolves Anthropic and OpenAI model alias overrides", () => {
+      vi.stubEnv("ANTHROPIC_DEFAULT_MODEL", "deepseek/deepseek-v4-pro");
+      vi.stubEnv("ANTHROPIC_SMALL_MODEL", "deepseek/deepseek-v4.1-flash");
+      vi.stubEnv("OPENAI_DEFAULT_MODEL", "gemini-4-neon");
+      vi.stubEnv("OPENAI_SMALL_MODEL", "gemini-3.5-flash-lite");
+
+      expect(priceOf("claude-sonnet-5-5")).toEqual({
+        input: 0.89,
+        output: 1.507,
+      });
+      expect(priceOf("claude-haiku-5-5")).toEqual({
+        input: 0.05,
+        output: 0.24,
+      });
+      expect(priceOf("gpt-5.4")).toEqual({ input: 3, output: 15 });
+      expect(priceOf("gpt-5.4-mini")).toEqual({ input: 0.3, output: 2.5 });
+    });
+
+    it("returns undefined when an alias resolves to an unpriced custom model", () => {
+      vi.stubEnv("ANTHROPIC_DEFAULT_MODEL", "custom/unpriced-model");
+      expect(priceOf("claude-sonnet-5-5")).toBeUndefined();
     });
   });
 });

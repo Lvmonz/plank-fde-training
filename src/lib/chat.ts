@@ -31,6 +31,17 @@ type GeminiStreamChunk = {
   [key: string]: unknown;
 };
 
+type GeminiJsonResponse = {
+  choices?: Array<{
+    message?: {
+      tool_calls?: GeminiDeltaToolCall[];
+      [key: string]: unknown;
+    };
+    [key: string]: unknown;
+  }>;
+  [key: string]: unknown;
+};
+
 type OutgoingToolCall = {
   id?: string;
   extra_content?: unknown;
@@ -144,6 +155,32 @@ function transformGeminiSseLine(
   return mutated ? `data: ${JSON.stringify(parsed)}` : line;
 }
 
+function cacheExtraContentFromJson(
+  payload: unknown,
+  cache: Map<string, unknown>,
+): void {
+  if (!payload || typeof payload !== "object") {
+    return;
+  }
+
+  const parsed = payload as GeminiJsonResponse;
+  if (!Array.isArray(parsed.choices)) {
+    return;
+  }
+
+  for (const choice of parsed.choices) {
+    const toolCalls = choice?.message?.tool_calls;
+    if (!Array.isArray(toolCalls)) {
+      continue;
+    }
+    for (const tc of toolCalls) {
+      if (typeof tc?.id === "string" && tc.extra_content !== undefined) {
+        cacheExtraContent(cache, tc.id, tc.extra_content);
+      }
+    }
+  }
+}
+
 export function createGeminiCompatFetch(
   baseFetch: typeof globalThis.fetch = globalThis.fetch,
 ): typeof globalThis.fetch {
@@ -162,7 +199,19 @@ export function createGeminiCompatFetch(
     }
 
     const response = await baseFetch(input, nextInit);
-    const contentType = response.headers.get("content-type") ?? "";
+    const contentType = (
+      response.headers.get("content-type") ?? ""
+    ).toLowerCase();
+
+    if (contentType.includes("application/json")) {
+      const payload = await response
+        .clone()
+        .json()
+        .catch(() => null);
+      cacheExtraContentFromJson(payload, extraContentByToolCallId);
+      return response;
+    }
+
     if (!response.body || !contentType.includes("text/event-stream")) {
       return response;
     }
