@@ -113,6 +113,63 @@ const OPENAI_MODELS: readonly Model[] = [
   { id: "gemini-3.5-flash-lite", price: { input: 0.3, output: 2.5 } },
 ];
 
+const ALL_MODELS: readonly Model[] = [...ANTHROPIC_MODELS, ...OPENAI_MODELS];
+
+function stripModelsPrefix(modelId: string): string {
+  return modelId.trim().replace(/^models\//, "");
+}
+
+function resolveAnthropicModelId(modelId: string): string {
+  const { anthropicDefaultModel, anthropicSmallModel } = getConfig();
+  if (modelId === "claude-haiku-5-5" && anthropicSmallModel) {
+    return anthropicSmallModel;
+  }
+  if (
+    (modelId === "claude-sonnet-5-5" || modelId === "claude-opus-5-5") &&
+    anthropicDefaultModel
+  ) {
+    return anthropicDefaultModel;
+  }
+  return modelId;
+}
+
+function resolveOpenaiModelId(modelId: string): string {
+  const { openaiDefaultModel, openaiSmallModel } = getConfig();
+  if (modelId === "gpt-5.4-mini" && openaiSmallModel) {
+    return openaiSmallModel;
+  }
+  if (modelId === "gpt-5.4" && openaiDefaultModel) {
+    return openaiDefaultModel;
+  }
+  return modelId;
+}
+
+export function priceOf(modelId: string): ModelPrice | undefined {
+  const normalized = stripModelsPrefix(modelId);
+  if (!normalized) {
+    return undefined;
+  }
+
+  const anthropicResolved = stripModelsPrefix(
+    resolveAnthropicModelId(normalized),
+  );
+  const openaiResolved = stripModelsPrefix(resolveOpenaiModelId(normalized));
+
+  const targetId =
+    anthropicResolved !== normalized
+      ? anthropicResolved
+      : openaiResolved !== normalized
+        ? openaiResolved
+        : normalized;
+
+  const match = ALL_MODELS.find((entry) => entry.id === targetId);
+  if (!match?.price) {
+    return undefined;
+  }
+
+  return { input: match.price.input, output: match.price.output };
+}
+
 type AnthropicStreamParams = MessageStreamParams & {
   temperature?: number;
   top_p?: number;
@@ -199,19 +256,7 @@ function isGeminiDirectEndpoint(baseURL: string): boolean {
 export function anthropic(options?: ProviderOptions): Provider {
   let client: Anthropic | undefined;
 
-  const resolveModel = (modelId: string): string => {
-    const { anthropicDefaultModel, anthropicSmallModel } = getConfig();
-    if (modelId === "claude-haiku-5-5" && anthropicSmallModel) {
-      return anthropicSmallModel;
-    }
-    if (
-      (modelId === "claude-sonnet-5-5" || modelId === "claude-opus-5-5") &&
-      anthropicDefaultModel
-    ) {
-      return anthropicDefaultModel;
-    }
-    return modelId;
-  };
+  const resolveModel = resolveAnthropicModelId;
 
   const getClient = (): Anthropic => {
     if (client) {
@@ -364,16 +409,7 @@ export function openai(options?: ProviderOptions): Provider {
   let client: OpenAI | undefined;
   let resolvedBaseUrl = "";
 
-  const resolveModel = (modelId: string): string => {
-    const { openaiDefaultModel, openaiSmallModel } = getConfig();
-    if (modelId === "gpt-5.4-mini" && openaiSmallModel) {
-      return openaiSmallModel;
-    }
-    if (modelId === "gpt-5.4" && openaiDefaultModel) {
-      return openaiDefaultModel;
-    }
-    return modelId;
-  };
+  const resolveModel = resolveOpenaiModelId;
 
   const getClient = (): { sdk: OpenAI; baseURL: string } => {
     if (client) {

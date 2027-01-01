@@ -228,6 +228,128 @@ describe("chat helpers", () => {
     });
   });
 
+  it("caches Gemini extra_content from non-streaming application/json responses and re-injects it", async () => {
+    const sentBodies: string[] = [];
+    const baseFetch = vi.fn<typeof globalThis.fetch>(async (_input, init) => {
+      if (typeof init?.body === "string") {
+        sentBodies.push(init.body);
+      }
+      if (sentBodies.length === 1) {
+        return new Response(
+          JSON.stringify({
+            id: "chatcmpl_json_1",
+            choices: [
+              {
+                message: {
+                  role: "assistant",
+                  content: null,
+                  tool_calls: [
+                    {
+                      id: "call_json_1",
+                      type: "function",
+                      function: {
+                        name: "calculator",
+                        arguments: '{"expression":"6*7"}',
+                      },
+                      extra_content: {
+                        google: { thought_signature: "sig_json_42" },
+                      },
+                    },
+                  ],
+                },
+                finish_reason: "tool_calls",
+              },
+            ],
+          }),
+          {
+            status: 200,
+            headers: { "content-type": "application/json; charset=utf-8" },
+          },
+        );
+      }
+
+      if (sentBodies.length === 2) {
+        return new Response("not-valid-json", {
+          status: 500,
+          headers: { "content-type": "application/json" },
+        });
+      }
+
+      return new Response(
+        JSON.stringify({
+          id: "chatcmpl_json_3",
+          choices: [
+            {
+              message: { role: "assistant", content: "42" },
+              finish_reason: "stop",
+            },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    });
+
+    const compatFetch = createGeminiCompatFetch(baseFetch);
+
+    const firstRes = await compatFetch(
+      "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          model: "gemini-3.8-flash",
+          messages: [{ role: "user", content: "6*7?" }],
+        }),
+      },
+    );
+
+    const firstJson = (await firstRes.json()) as { id: string };
+    expect(firstJson.id).toBe("chatcmpl_json_1");
+
+    const badJsonRes = await compatFetch(
+      "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          model: "gemini-3.8-flash",
+          messages: [
+            { role: "user", content: "6*7?" },
+            {
+              role: "assistant",
+              content: null,
+              tool_calls: [
+                {
+                  id: "call_json_1",
+                  type: "function",
+                  function: {
+                    name: "calculator",
+                    arguments: '{"expression":"6*7"}',
+                  },
+                },
+              ],
+            },
+            { role: "tool", tool_call_id: "call_json_1", content: "42" },
+          ],
+        }),
+      },
+    );
+    expect(badJsonRes.status).toBe(500);
+    expect(await badJsonRes.text()).toBe("not-valid-json");
+
+    expect(sentBodies).toHaveLength(2);
+    const secondPayload = JSON.parse(sentBodies[1]) as {
+      messages: Array<{
+        role: string;
+        tool_calls?: Array<{ id: string; extra_content?: unknown }>;
+      }>;
+    };
+    const assistantMsg = secondPayload.messages.find(
+      (msg) => msg.role === "assistant",
+    );
+    expect(assistantMsg?.tool_calls?.[0].extra_content).toEqual({
+      google: { thought_signature: "sig_json_42" },
+    });
+  });
+
   it("maps the shared tool registry into an AI SDK ToolSet and executes tools", async () => {
     const tools = chatTools(getTools({ braveSearchKey: "" }));
     expect(Object.keys(tools).sort()).toEqual([
