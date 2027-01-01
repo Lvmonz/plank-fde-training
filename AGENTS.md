@@ -68,6 +68,7 @@ Detailed domain conventions live in path-scoped rule files (read explicitly if w
 | Dual LLM providers, tools, research chain & Web/CLI chat      | `.claude/rules/ai-providers-tools-chat.md` | `src/lib/providers*`, `tools*`, `chat*`, `cli/**`, `/chat`                     |
 | Generative UI catalog, patch stream & dashboards workbench    | `.claude/rules/generative-ui.md`           | `src/lib/catalog*`, `/api/generate`, `generated-ui*`, `/dashboards`            |
 | Context budget, compaction & visitor-scoped long-term memory  | `.claude/rules/context-and-memory.md`      | `src/lib/visitor*`, `memory*`, `context*`, `schema*`, `/api/chat`, `/settings` |
+| Scratch ReAct agent loop, budget guards & investigation       | `.claude/rules/agent-loop.md`              | `src/lib/agent*`, `investigate*`, `policies*`, `providers*`, `chat*`, `cli/**` |
 
 ## Communication Language
 
