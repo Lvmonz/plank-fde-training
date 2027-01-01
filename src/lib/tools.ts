@@ -10,14 +10,14 @@ import {
   type DnsLookupFn,
 } from "@/lib/web";
 
-export interface Tool<TSchema extends z.ZodType = z.ZodType> {
+export interface Tool<TSchema extends z.ZodObject = z.ZodObject> {
   readonly name: string;
   readonly description: string;
   readonly inputSchema: TSchema;
   run(input: z.infer<TSchema>): Promise<string> | string;
 }
 
-export function tool<TSchema extends z.ZodType>(
+export function tool<TSchema extends z.ZodObject>(
   definition: Tool<TSchema>,
 ): Tool<TSchema> {
   return definition;
